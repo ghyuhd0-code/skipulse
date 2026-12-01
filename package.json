@@ -1,0 +1,13 @@
+{
+  "name": "skipulse-ios",
+  "version": "1.0.0",
+  "description": "SkiPulse 3D Ski Speedometer, Elevation Profile & 2D Color Track Map for iOS",
+  "private": true,
+  "dependencies": {
+    "@capacitor/core": "^6.1.0",
+    "@capacitor/ios": "^6.1.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.1.0"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "appId": "com.skipulse.app",
+  "appName": "SkiPulse",
+  "webDir": "www",
+  "ios": {
+    "contentInset": "always",
+    "backgroundColor": "#06090F"
+  }
+}

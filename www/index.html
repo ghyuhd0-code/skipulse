@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="snow">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="theme-color" content="#DCEFF9" />
+  <title>SkiPulse — Спидометр и Трекер для Лыж</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Desktop Preview Header -->
+  <div class="desktop-bar">
+    <div class="desktop-bar-left">
+      <span class="desktop-dot"></span>
+      <span><strong>SkiPulse</strong> · Экран iPhone 14 Plus</span>
+    </div>
+    <div class="desktop-bar-right">
+      <button id="btnToggleWide" class="desktop-chip" type="button">Развернуть на весь экран</button>
+    </div>
+  </div>
+
+  <!-- Main App Shell -->
+  <div id="appShell" class="app-shell">
+    <!-- Subtle Ice-Crust Texture & Gentle Snowfall Canvas (pointer-events: none) -->
+    <div class="ice-crust-layer" aria-hidden="true"></div>
+    <canvas id="snowCanvas" class="snow-canvas" aria-hidden="true"></canvas>
+
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">⛷</span>
+        <div>
+          <div class="brand-title">SkiPulse</div>
+          <div id="hdrDayChip" class="hdr-sub-alt">Трекер дня: выкл.</div>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button id="btnThemeToggle" class="icon-pill-btn" type="button" title="Переключить тему (Ледяная / Закатная)">
+          <span id="themeIcon">🌅</span>
+        </button>
+        <button id="btnMicToggle" class="mic-btn" type="button" title="Включить ожидание команды «Старт»">
+          <span class="mic-dot"></span>
+          <span id="micBtnLabel">Голос</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Live Voice Status Toast -->
+    <div id="voiceBanner" class="voice-banner hidden" role="status" aria-live="polite">
+      <span id="voiceBannerIcon" class="voice-banner-icon">🔔</span>
+      <span id="voiceBannerText" class="voice-banner-text"></span>
+    </div>
+
+    <!-- Scrollable Content -->
+    <main class="app-main">
+      <!-- ==================== TAB 1: SPEEDOMETER HUD ==================== -->
+      <section id="tab-hud" class="tab-panel active">
+        <!-- Hero Speedometer Card -->
+        <div id="heroCard" class="hero-card terrain-flat">
+          <div class="hero-top-row">
+            <span id="terrainPill" class="terrain-pill flat">→ Ровно · 0.0°</span>
+            <span id="recordingPill" class="rec-pill idle">Ожидание</span>
+          </div>
+
+          <div class="speed-display">
+            <span id="speedWhole" class="speed-whole">0</span><span id="speedFrac" class="speed-frac">.00</span>
+            <span class="speed-unit">км/ч</span>
+          </div>
+
+          <!-- Run Time Banner: appears ONLY right after pressing "Старт", disappears when tracker stops! -->
+          <div id="activeRunTimeBar" class="run-time-pill hidden">
+            <span>⏱ Время заезда</span>
+            <strong id="valRunTime">00:00</strong>
+            <span class="run-time-sep">·</span>
+            <span class="run-time-day">День <strong id="valDayTimeInline">00:00</strong></span>
+          </div>
+
+          <div id="voiceArmedHint" class="voice-armed-hint hidden">
+            🔊 Озвучка: с <strong id="lblArmedThreshold">30</strong> км/ч (шаг +<span id="lblArmedStep">5</span>)
+          </div>
+        </div>
+
+        <!-- Telemetry Cards (3-column clean grid: MAX, Avg, Distance) -->
+        <div class="metrics-grid-3">
+          <div class="metric-card metric-max">
+            <div class="metric-label">МАКС.</div>
+            <div class="metric-value-row">
+              <span id="valMaxSpeed" class="metric-value gold">0.00</span>
+            </div>
+            <div class="metric-sub">км/ч</div>
+          </div>
+
+          <div class="metric-card">
+            <div class="metric-label">СРЕДНЯЯ</div>
+            <div class="metric-value-row">
+              <span id="valAvgSpeed" class="metric-value">0.00</span>
+            </div>
+            <div id="subAvgDescent" class="metric-sub">Спуск: 0.00</div>
+          </div>
+
+          <div class="metric-card">
+            <div class="metric-label">ДИСТАНЦИЯ</div>
+            <div class="metric-value-row">
+              <span id="valDistance" class="metric-value">0.00</span>
+            </div>
+            <div class="metric-sub">км</div>
+          </div>
+        </div>
+
+        <!-- Controls: Idle ("СТАРТ") vs Active ("Пауза" + Hold-to-Finish "Завершить заезд") -->
+        <div id="controlsIdle" class="controls-idle">
+          <button id="btnStart" class="btn-primary start" type="button">
+            ▶ СТАРТ
+          </button>
+          <button id="btnReset" class="btn-ghost" type="button" title="Очистить график">
+            ↺
+          </button>
+        </div>
+
+        <div id="controlsActive" class="controls-active hidden">
+          <button id="btnPause" class="btn-pause" type="button">
+            ⏸ Пауза
+          </button>
+
+          <!-- Hold-to-Finish Button with Animated SVG Perimeter Border -->
+          <button id="btnHoldFinish" class="btn-hold-finish" type="button">
+            <svg class="hold-svg" viewBox="0 0 220 56" preserveAspectRatio="none" aria-hidden="true">
+              <rect class="hold-track" x="2" y="2" width="216" height="52" rx="14" ry="14" />
+              <rect id="holdProgressRect" class="hold-progress" x="2" y="2" width="216" height="52" rx="14" ry="14" />
+            </svg>
+            <span class="hold-content">
+              <strong id="holdLabelMain">Завершить заезд</strong>
+              <small id="holdLabelSub">Удерживайте</small>
+            </span>
+          </button>
+        </div>
+
+        <!-- Clean Positive-Wave Elevation Profile Rectangle (NO meter axes, fits 1..10+ mountains!) -->
+        <div class="card-block elev-preview-card">
+          <div class="card-header-row">
+            <div>
+              <span class="card-title">⛰ Волна спусков</span>
+              <span id="hudRunsBadge" class="elev-mini-meta">0 спусков</span>
+            </div>
+            <button id="btnOpenElevationTab" class="link-btn" type="button">Подробнее →</button>
+          </div>
+          <div class="mini-canvas-wrap">
+            <canvas id="hudElevationCanvas" class="mini-elev-canvas"></canvas>
+          </div>
+        </div>
+
+        <!-- Compact PC Test Strip -->
+        <div id="pcTestBar" class="pc-test-bar">
+          <div class="pc-test-head">
+            <span class="pc-test-title">Проверка на ПК (без GPS гор)</span>
+            <div class="sim-speed-pills">
+              <button class="pill-btn active" data-sim-rate="1" type="button">1x</button>
+              <button class="pill-btn" data-sim-rate="4" type="button">4x</button>
+              <button class="pill-btn" data-sim-rate="10" type="button">10x</button>
+            </div>
+          </div>
+          <div class="pc-test-actions-3">
+            <button id="btnTest3Peaks" class="pc-test-btn" type="button">🏔 3 горы</button>
+            <button id="btnTest10Peaks" class="pc-test-btn primary" type="button">🌊 10 гор</button>
+            <button id="btnRunLive3Peaks" class="pc-test-btn" type="button">▶ В движении</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: ELEVATION PROFILE ==================== -->
+      <section id="tab-elevation" class="tab-panel">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Волна спусков</h2>
+            <p class="section-sub">Все горы на одном экране и локальный MAX на каждом спуске</p>
+          </div>
+        </div>
+
+        <!-- Hover Inspector Bar (only speed & slope, no clutter) -->
+        <div id="elevInspector" class="inspector-bar">
+          <div class="insp-item"><span>Скорость</span><strong id="inspSpeed">—</strong></div>
+          <div class="insp-item"><span>Уклон</span><strong id="inspSlope">—</strong></div>
+          <div class="insp-item"><span>Дистанция</span><strong id="inspDist">—</strong></div>
+        </div>
+
+        <!-- Full Positive-Wave Elevation Canvas -->
+        <div class="canvas-card">
+          <canvas id="elevationCanvas" class="chart-canvas"></canvas>
+          <div class="legend-row">
+            <span class="legend-item"><i class="dot red"></i>Подъём</span>
+            <span class="legend-item"><i class="dot blue"></i>Спуск</span>
+            <span class="legend-item"><i class="dot gold"></i>MAX спуска</span>
+          </div>
+        </div>
+
+        <!-- List of Detected Descents -->
+        <div class="card-block">
+          <div class="card-header-row">
+            <span class="card-title">Критические точки по спускам</span>
+            <span id="descentsCountBadge" class="count-badge">0 спусков</span>
+          </div>
+          <div id="descentsList" class="descents-list">
+            <div class="empty-note">Нажмите «СТАРТ» или выберите «🏔 3 горы» / «🌊 10 гор», чтобы увидеть все спуски и их рекорды.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: 2D FLAT TRACK MAP ==================== -->
+      <section id="tab-track" class="tab-panel">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Плоская трасса</h2>
+            <p class="section-sub">Цвет линии показывает рельеф маршрута</p>
+          </div>
+        </div>
+
+        <!-- Color Legend Bar -->
+        <div class="track-legend-card">
+          <div class="track-legend-item">
+            <span class="line-swatch white"></span>
+            <div>
+              <strong>Белая</strong>
+              <span>Ровно</span>
+            </div>
+          </div>
+          <div class="track-legend-item">
+            <span class="line-swatch red"></span>
+            <div>
+              <strong>Красная</strong>
+              <span>Подъём</span>
+            </div>
+          </div>
+          <div class="track-legend-item">
+            <span class="line-swatch blue"></span>
+            <div>
+              <strong>Синяя</strong>
+              <span>Спуск</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2D Track Map Canvas -->
+        <div class="canvas-card map-card">
+          <canvas id="trackCanvas" class="map-canvas"></canvas>
+          <div class="map-overlay-controls">
+            <button id="btnZoomIn" class="map-ctrl-btn" type="button" title="Приблизить">+</button>
+            <button id="btnZoomOut" class="map-ctrl-btn" type="button" title="Отдалить">−</button>
+            <button id="btnZoomFit" class="map-ctrl-btn fit" type="button" title="Вписать всю трассу">⊡</button>
+          </div>
+          <label class="map-peaks-toggle">
+            <input id="chkMapPeaks" type="checkbox" checked />
+            <span>Точки MAX</span>
+          </label>
+        </div>
+
+        <!-- Terrain Distance Breakdown -->
+        <div class="terrain-stats-grid">
+          <div class="tstat-card">
+            <span class="tstat-label"><i class="dot blue"></i>Спуски</span>
+            <strong id="tstatDown">0.00 км</strong>
+          </div>
+          <div class="tstat-card">
+            <span class="tstat-label"><i class="dot red"></i>Подъёмы</span>
+            <strong id="tstatUp">0.00 км</strong>
+          </div>
+          <div class="tstat-card">
+            <span class="tstat-label"><i class="dot silver"></i>Ровно</span>
+            <strong id="tstatFlat">0.00 км</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 4: SETTINGS ==================== -->
+      <section id="tab-settings" class="tab-panel">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Настройки</h2>
+            <p class="section-sub">Тема, трекер дня, голос и датчики</p>
+          </div>
+        </div>
+
+        <!-- Activity Sensitivity Profile (Ski/Snowboard vs Walking Test) -->
+        <div class="card-block settings-group">
+          <div class="settings-title">Чувствительность датчиков</div>
+          <div class="segmented" id="segActivity">
+            <button class="seg-btn active" data-activity="ski" type="button">⛷ Лыжи / Сноуборд</button>
+            <button class="seg-btn" data-activity="walk" type="button">🚶 Пеший тест</button>
+          </div>
+          <p id="lblActivityDesc" class="settings-note">
+            Отсекает дрейф GPS в очередях на подъёмник, считает спуски от 15 м перепада высоты и защищает рекорд от радиопомех.
+          </p>
+        </div>
+
+        <!-- Theme Selector -->
+        <div class="card-block settings-group">
+          <div class="settings-title">Оформление</div>
+          <div class="segmented" id="segTheme">
+            <button class="seg-btn active" data-theme-choice="snow" type="button">🧊 Ледяная корка</button>
+            <button class="seg-btn" data-theme-choice="sunset" type="button">🌅 Закатная (тёмная)</button>
+          </div>
+        </div>
+
+        <!-- Day Tracker -->
+        <div class="card-block settings-group">
+          <div class="settings-title">Общее время за день</div>
+          <div class="day-tracker-row">
+            <div>
+              <strong id="settingsDayTime" class="day-big-time">00:00:00</strong>
+              <span id="settingsDayStatus" class="settings-note">Включится автоматически при нажатии «Старт»</span>
+            </div>
+            <button id="btnEndDayTracker" class="btn-danger-soft" type="button">Выключить трекер</button>
+          </div>
+          <button id="btnResetDayTime" class="btn-secondary full" type="button">Сбросить счётчик дня</button>
+        </div>
+
+        <!-- Voice Assistant -->
+        <div class="card-block settings-group">
+          <div class="settings-title">Голосовой помощник</div>
+          <p class="settings-note">
+            Выключен по умолчанию. Включите микрофон в шапке, скажите <strong>«Старт»</strong> → прозвучит сигнал → назовите число (например, <strong>«30»</strong>). До этого числа приложение молчит, а затем озвучивает скорость каждые <strong>+5 км/ч</strong> (30, 35, 40…).
+          </p>
+
+          <div class="setting-row">
+            <div>
+              <strong>Шаг озвучки после порога</strong>
+              <span>Интервал в км/ч</span>
+            </div>
+            <div class="mini-seg" id="segStep">
+              <button class="mini-seg-btn" data-step="1" type="button">1</button>
+              <button class="mini-seg-btn active" data-step="5" type="button">5</button>
+              <button class="mini-seg-btn" data-step="10" type="button">10</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <strong>Стиль озвучки</strong>
+              <span>Коротко («30», «35») или фразой</span>
+            </div>
+            <div class="mini-seg" id="segStyle">
+              <button class="mini-seg-btn active" data-style="short" type="button">Краткий</button>
+              <button class="mini-seg-btn" data-style="detailed" type="button">Полный</button>
+            </div>
+          </div>
+
+          <div class="voice-test-box">
+            <div class="voice-test-label">Проверить звук и порог без микрофона:</div>
+            <div class="voice-test-row">
+              <button id="btnSimWakeStart" class="btn-secondary" type="button">🔔 «Старт»</button>
+              <input id="inpSimThreshold" type="number" min="2" max="120" step="1" value="30" class="num-input" />
+              <button id="btnSimSayNumber" class="btn-secondary" type="button">Назвать</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sensor Source -->
+        <div class="card-block settings-group">
+          <div class="settings-title">Источник данных</div>
+          <div class="segmented" id="segSource">
+            <button class="seg-btn active" data-source="simulator" type="button">💻 Тест на ПК</button>
+            <button class="seg-btn" data-source="gps" type="button">📡 Реальный GPS</button>
+          </div>
+
+          <label class="setting-row">
+            <div>
+              <strong>Учёт высоты (3D-скорость)</strong>
+              <span>Точный расчёт вдоль склона</span>
+            </div>
+            <input id="chk3DSpeed" type="checkbox" class="toggle-switch" checked />
+          </label>
+
+          <div class="setting-row">
+            <div>
+              <strong>Порог уклона для цветов трассы</strong>
+              <span id="lblSlopeThresh">±3.0% (ниже — белая линия)</span>
+            </div>
+            <input id="rngSlopeThresh" type="range" min="1" max="8" step="0.5" value="3" />
+          </div>
+
+          <label class="setting-row">
+            <div>
+              <strong>Не гасить экран во время заезда</strong>
+              <span>Выключите, если убираете iPhone в карман на морозе</span>
+            </div>
+            <input id="chkKeepAwake" type="checkbox" class="toggle-switch" />
+          </label>
+        </div>
+
+        <!-- Saved Trips -->
+        <div class="card-block settings-group">
+          <div class="card-header-row">
+            <span class="settings-title" style="margin: 0;">История заездов</span>
+            <button id="btnClearTrips" class="mini-action-btn" type="button">Очистить</button>
+          </div>
+          <div id="savedTripsList" class="saved-trips-list">
+            <div class="empty-note">Пока нет сохранённых заездов.</div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Navigation Bar -->
+    <nav class="bottom-nav" aria-label="Навигация">
+      <button class="nav-btn active" data-tab="hud" type="button">
+        <span class="nav-icon">⚡</span>
+        <span class="nav-label">Спидометр</span>
+      </button>
+      <button class="nav-btn" data-tab="elevation" type="button">
+        <span class="nav-icon">⛰</span>
+        <span class="nav-label">Высота</span>
+      </button>
+      <button class="nav-btn" data-tab="track" type="button">
+        <span class="nav-icon">🗺</span>
+        <span class="nav-label">Трасса</span>
+      </button>
+      <button class="nav-btn" data-tab="settings" type="button">
+        <span class="nav-icon">⚙</span>
+        <span class="nav-label">Настройки</span>
+      </button>
+    </nav>
+
+    <!-- ==================== RUN SUMMARY POPUP MODAL ==================== -->
+    <div id="summaryModal" class="summary-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="summaryTitle">
+      <div class="summary-sheet">
+        <div class="summary-handle"></div>
+        <div class="summary-header">
+          <span class="summary-trophy">🏁</span>
+          <div>
+            <h3 id="summaryTitle" class="summary-title">Заезд завершён!</h3>
+            <p id="summarySub" class="summary-sub">Отличный спуск — вот твои показатели</p>
+          </div>
+        </div>
+
+        <div class="summary-grid">
+          <div class="summary-stat highlight">
+            <span>МАКС. СКОРОСТЬ</span>
+            <strong id="sumMaxSpeed">0.00 км/ч</strong>
+          </div>
+          <div class="summary-stat">
+            <span>СРЕДНЯЯ СКОРОСТЬ</span>
+            <strong id="sumAvgSpeed">0.00 км/ч</strong>
+          </div>
+          <div class="summary-stat">
+            <span>РАССТОЯНИЕ</span>
+            <strong id="sumDistance">0.00 км</strong>
+          </div>
+          <div class="summary-stat">
+            <span>ВРЕМЯ ЗАЕЗДА</span>
+            <strong id="sumRunTime">00:00</strong>
+          </div>
+        </div>
+
+        <div class="summary-footer-meta">
+          <span>Спусков: <strong id="sumRuns">0</strong></span>
+          <span>Общее время за день: <strong id="sumDayTime">00:00</strong></span>
+        </div>
+
+        <div class="summary-actions-3">
+          <button id="btnSummarySave" class="btn-primary start" type="button">Сохранить</button>
+          <button id="btnSummaryGpx" class="btn-secondary" type="button" title="Экспортировать GPX-трек">⬇ GPX</button>
+          <button id="btnSummaryClose" class="btn-secondary" type="button">Закрыть</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
