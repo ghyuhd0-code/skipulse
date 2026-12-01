@@ -1,0 +1,74 @@
+name: Build SkiPulse iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Capacitor & Generate iOS Workspace
+        run: |
+          npm install
+          npx cap add ios || true
+          npx cap sync ios
+
+      - name: Inject Native Swift Plugin (GPS + Barometer + Voice)
+        run: |
+          python3 ios-native/inject_plugin.py
+
+      - name: Configure iOS Info.plist Permissions & Background Modes
+        run: |
+          PLIST="ios/App/App/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :NSLocationWhenInUseUsageDescription string 'SkiPulse использует GPS для точного расчёта 3D-скорости и построения трассы.'" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :NSLocationAlwaysAndWhenInUseUsageDescription string 'Фоновый GPS нужен, чтобы измерять скорость, когда iPhone лежит в кармане куртки.'" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :NSMotionUsageDescription string 'Барометр iPhone используется для точного измерения перепада высоты и 3D-скорости.'" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'Микрофон нужен для голосовой команды Старт и выбора порога скорости.'" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :NSSpeechRecognitionUsageDescription string 'Распознавание речи для голосового управления на склоне.'" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Delete :UIBackgroundModes" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string location" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:1 string audio" "$PLIST"
+
+      - name: Install CocoaPods Dependencies
+        run: |
+          cd ios/App
+          pod install
+
+      - name: Build Unsigned Release .app with Xcode
+        run: |
+          cd ios/App
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package Unsigned .ipa for Sideloadly / SideStore
+        run: |
+          rm -rf Payload SkiPulse-iOS.ipa
+          mkdir -p Payload
+          cp -r ios/App/build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qry SkiPulse-iOS.ipa Payload
+
+      - name: Upload Ready-to-Install SkiPulse .ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkiPulse-iOS-IPA
+          path: SkiPulse-iOS.ipa
