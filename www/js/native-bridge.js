@@ -12,6 +12,7 @@ export class SkiNativeBridge {
   constructor() {
     this.plugin = null;
     this.isNative = false;
+    this.isMobileApp = false;
     this._telemetrySub = null;
     this._voiceSub = null;
 
@@ -22,6 +23,7 @@ export class SkiNativeBridge {
     if (typeof window === 'undefined') return;
     const cap = window.Capacitor;
     if (cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform()) {
+      this.isMobileApp = true;
       const plugins = cap.Plugins || {};
       if (plugins.SkiSensors) {
         this.plugin = plugins.SkiSensors;

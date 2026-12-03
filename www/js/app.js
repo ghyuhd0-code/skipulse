@@ -52,7 +52,7 @@ const social = new SkiSocialService();
 
 const defaultSettings = {
   theme: 'snow',
-  source: nativeBridge.isNative ? 'gps' : 'simulator',
+  source: nativeBridge.isMobileApp ? 'gps' : 'simulator',
   stepKmh: 5,
   style: 'short',
   use3DSpeed: true,
