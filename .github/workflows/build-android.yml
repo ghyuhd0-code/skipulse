@@ -1,0 +1,54 @@
+name: Build SkiPulse Android APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Setup Java 17 (for Capacitor 6 / Gradle 8)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Capacitor & Generate Android Project
+        run: |
+          npm install
+          npx cap add android || true
+          npx cap sync android
+      - name: Configure Android GPS, Audio & Wake Permissions
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+          manifest_path = Path("android/app/src/main/AndroidManifest.xml")
+          xml = manifest_path.read_text(encoding="utf-8")
+          perms = [
+              '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />',
+              '<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />',
+              '<uses-permission android:name="android.permission.RECORD_AUDIO" />',
+              '<uses-permission android:name="android.permission.WAKE_LOCK" />',
+          ]
+          missing = [p for p in perms if p not in xml]
+          if missing:
+              xml = xml.replace("<application", "\n    ".join(missing) + "\n\n    <application", 1)
+              manifest_path.write_text(xml, encoding="utf-8")
+          print("Updated AndroidManifest.xml with permissions:", len(missing))
+          EOF
+      - name: Build Ready-to-Install SkiPulse APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../SkiPulse-Android.apk
+      - name: Upload Ready-to-Install SkiPulse .apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkiPulse-Android-APK
+          path: SkiPulse-Android.apk
