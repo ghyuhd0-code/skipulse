@@ -17,9 +17,9 @@ function metersToLatLon(xMeters, yMeters) {
   return { lat, lon };
 }
 
-function smoothstep(t) {
+function cosineBell(t) {
   const c = Math.max(0, Math.min(1, t));
-  return c * c * (3 - 2 * c);
+  return 0.5 * (1 - Math.cos(Math.PI * c));
 }
 
 /**
@@ -94,7 +94,7 @@ export function generateMultiPeakTrip(numPeaks = 3, startTimestamp = Date.now(),
   addSegment({
     durationSec: 6,
     headingFn: () => 0.2,
-    speedKmhFn: (p) => 6 + 6 * smoothstep(p),
+    speedKmhFn: (p) => 6 + 6 * cosineBell(p),
     altDeltaTotal: 0.2,
   });
 
@@ -105,24 +105,24 @@ export function generateMultiPeakTrip(numPeaks = 3, startTimestamp = Date.now(),
     const climbSec = Math.round(prof.climbM / 8.5);
     const descentSec = Math.round(prof.climbM / 7.5);
 
-    // Climb (RED)
+    // Climb (RED) — smooth rounded cosine curve into the peak
     addSegment({
       durationSec: climbSec,
       headingFn: (p) => prof.liftAngle + 0.06 * Math.sin(p * Math.PI),
       speedKmhFn: () => 17.5,
       altDeltaTotal: prof.climbM,
-      altCurveFn: (p) => smoothstep(p) * 0.35 + p * 0.65,
+      altCurveFn: (p) => cosineBell(p),
     });
 
-    // Short flat ridge (WHITE)
+    // Rounded summit ridge (WHITE)
     addSegment({
       durationSec: 7,
       headingFn: (p) => prof.runAngle + 0.4 * (1 - p),
-      speedKmhFn: (p) => 12 + 8 * smoothstep(p),
+      speedKmhFn: (p) => 12 + 8 * cosineBell(p),
       altDeltaTotal: -0.6,
     });
 
-    // Smooth Carving Descent (BLUE)
+    // Smooth Carving Descent (BLUE) — smooth rounded cosine curve into the valley
     const peakBoost = prof.maxKmh - 17;
     addSegment({
       durationSec: descentSec,
@@ -133,7 +133,7 @@ export function generateMultiPeakTrip(numPeaks = 3, startTimestamp = Date.now(),
         return Math.max(13, 17 + peakBoost * bell + carve);
       },
       altDeltaTotal: -(prof.climbM - 8 + (m % 2 === 0 ? 12 : -6)),
-      altCurveFn: (p) => smoothstep(p) * 0.55 + p * 0.45,
+      altCurveFn: (p) => cosineBell(p),
     });
 
     // Flat base run-out (WHITE)
@@ -182,7 +182,7 @@ export function generateQuickSprintRun(startTimestamp = Date.now()) {
       speedKmh = 2 + 61.5 * Math.pow(Math.sin(accelT * (Math.PI / 2)), 1.15);
     } else {
       const brakeT = (sec - 38) / (totalSec - 38);
-      speedKmh = 63.5 * (1 - smoothstep(brakeT)) + 6 * smoothstep(brakeT);
+      speedKmh = 63.5 * (1 - cosineBell(brakeT)) + 6 * cosineBell(brakeT);
     }
 
     speedKmh = Math.max(0.5, speedKmh + (rand() - 0.5) * 0.12);

@@ -1,42 +1,23 @@
 /**
- * SkiPulse Pro 3D Telemetry Engine (Ski / Snowboard + Walk-Test Profiles)
+ * SkiPulse Pro 3D Telemetry Engine (Instant Response + True Zero-Velocity Gate)
  *
- * Key real-world ski & snowboard engineering features (inspired by Slopes / Ski Tracks):
- * 1. Barometer-first vertical fusion: uses iPhone CMAltimeter relative altitude delta (~0.1m precision)
- *    when available; when falling back to GPS altitude, clamps impossible vertical spikes (> 52° slope
- *    or poor verticalAccuracy) so GPS altitude drift never invents fake 3D speed while standing still.
- * 2. Sustained Peak Validation ("Честный MAX"): prevents single-sample Doppler glitches under lift
- *    towers from creating fake 180 km/h records by requiring physical continuity across consecutive samples.
- * 3. Lift Queue Auto-Pause: automatically detects when the rider stops in a lift queue or on the slope
- *    so stationary time never dilutes average moving speed or draws GPS "spaghetti" drift.
- * 4. Dual Sensitivity Profiles:
- *      - 'ski'  (Лыжи / Сноуборд): min 15m vertical drop per run, 1.8 km/h dead-zone, ±3.0% slope color
- *      - 'walk' (Пеший тест):      min 2m vertical drop per run, 0.6 km/h dead-zone, ±1.5% slope color
+ * - Zero-lag direct Doppler speed: uses 100% pure carrier-phase Doppler velocity from iPhone GPS
+ *   (no slow Kalman lag and no coordinate-wander mixing that caused ~0.5 km/h bounce while standing!).
+ * - Hard Stationary Zero Gate: speeds below the GPS noise floor (< 1.5 km/h) or flagged stationary
+ *   by the 20Hz iPhone IMU snap strictly to 0.00 km/h!
+ * - Barometer-first 3D vertical fusion + Sustained Peak Validation + Lift Queue Auto-Pause.
  */
 
 const EARTH_RADIUS_M = 6371000;
 
-export const ACTIVITY_PROFILES = {
-  ski: {
-    name: 'ski',
-    minMovingKmh: 1.8,     // Filters out shuffling in lift queues
-    minDropM: 15.0,        // Ignores stairs / small bumps; counts real runs
-    climbEndM: 10.0,       // Cleanly separates runs without splitting mid-run rollers
-    minRunPeakKmh: 7.0,    // Minimum peak speed to count as a ski/snowboard descent
-    slopeThresholdPct: 3.0,
-    autoPauseDelaySec: 4.0,
-    lookbackSpanM: 14.0,
-  },
-  walk: {
-    name: 'walk',
-    minMovingKmh: 0.6,     // Sensitive to slow walking steps
-    minDropM: 2.0,         // Even stairs, ramps, or a small yard hill builds a wave hump!
-    climbEndM: 1.5,
-    minRunPeakKmh: 2.0,
-    slopeThresholdPct: 1.5,
-    autoPauseDelaySec: 5.0,
-    lookbackSpanM: 5.0,
-  },
+const SKI_CONFIG = {
+  minMovingKmh: 1.6,      // Strict dead-zone: below 1.6 km/h = 0.00 km/h (no 0.5 km/h GPS bounce!)
+  minDropM: 15.0,         // Minimum vertical drop to count a real ski/snowboard descent
+  climbEndM: 10.0,        // Climb gain that closes a completed descent
+  minRunPeakKmh: 7.0,     // Minimum max speed for a valid descent
+  slopeThresholdPct: 3.0, // ±3% slope threshold for Red/White/Blue track coloring
+  autoPauseDelaySec: 3.5,
+  lookbackSpanM: 14.0,
 };
 
 export function toRad(deg) {
@@ -61,15 +42,15 @@ export function projectToLocalXY(lat, lon, lat0, lon0) {
 }
 
 export class Kalman1D {
-  constructor(processNoise = 0.45, measurementNoise = 0.4) {
+  constructor(processNoise = 0.25, measurementNoise = 0.25) {
     this.q = processNoise;
     this.r = measurementNoise;
     this.x = null;
     this.p = 1.0;
   }
 
-  reset() {
-    this.x = null;
+  reset(val = null) {
+    this.x = val;
     this.p = 1.0;
   }
 
@@ -90,39 +71,22 @@ export class Kalman1D {
 
 export class SkiTelemetryEngine {
   constructor(options = {}) {
-    const mode = options.activityMode === 'walk' ? 'walk' : 'ski';
-    this.profile = { ...ACTIVITY_PROFILES[mode] };
+    this.profile = { ...SKI_CONFIG };
 
     this.options = {
-      activityMode: mode,
       use3DSpeed: true,
-      smoothing: 0.3,
-      slopeThresholdPct: this.profile.slopeThresholdPct,
-      maxGForce: 2.8,
+      slopeThresholdPct: SKI_CONFIG.slopeThresholdPct,
+      maxGForce: 3.2,
       ...options,
     };
 
-    this.speedKalman = new Kalman1D(0.55, 0.38);
-    this.altKalman = new Kalman1D(0.14, 0.32);
+    this.altKalman = new Kalman1D(0.18, 0.28);
+    this.fallbackSpeedKalman = new Kalman1D(1.2, 0.12); // Only used if device has no Doppler speed
     this.reset();
-  }
-
-  setActivityMode(mode) {
-    const key = mode === 'walk' ? 'walk' : 'ski';
-    this.profile = { ...ACTIVITY_PROFILES[key] };
-    this.options.activityMode = key;
-    this.options.slopeThresholdPct = this.profile.slopeThresholdPct;
-    if (this.points.length > 0) {
-      this._reclassifySlopes();
-      this.descents = this.detectDescentsAndPeaks();
-    }
   }
 
   updateOptions(partial) {
     this.options = { ...this.options, ...partial };
-    const s = Math.max(0, Math.min(1, this.options.smoothing));
-    this.speedKalman.r = 0.12 + s * 1.1;
-    this.altKalman.r = 0.10 + s * 0.85;
     if (partial.slopeThresholdPct !== undefined && this.points.length > 0) {
       this._reclassifySlopes();
       this.descents = this.detectDescentsAndPeaks();
@@ -132,8 +96,8 @@ export class SkiTelemetryEngine {
   reset() {
     this.points = [];
     this.origin = null;
-    this.speedKalman.reset();
     this.altKalman.reset();
+    this.fallbackSpeedKalman.reset();
 
     this.currentSpeedKmh = 0;
     this.currentSpeed2DKmh = 0;
@@ -165,19 +129,13 @@ export class SkiTelemetryEngine {
     this.descents = [];
   }
 
-  /**
-   * Ingest a sensor sample from Native iOS Swift Bridge, Web GPS, or Simulator.
-   * sample: {
-   *   lat, lon, altitude, baroRelativeAlt?, hasBarometer?,
-   *   timestamp, dopplerSpeedMs?, speedAccuracyMs?, accuracy?, verticalAccuracy?, source?
-   * }
-   */
   addSample(sample) {
     const {
       lat,
       lon,
       altitude = 0,
       hasBarometer = false,
+      isStationary = false,
       timestamp = Date.now(),
       dopplerSpeedMs = null,
       speedAccuracyMs = null,
@@ -189,9 +147,8 @@ export class SkiTelemetryEngine {
     this.gpsAccuracyM = accuracy;
     if (hasBarometer) this.hasBarometer = true;
 
-    // Reject poor horizontal GPS fixes (> 25m in ski mode, > 30m in walk mode)
-    const maxHorizAcc = this.options.activityMode === 'walk' ? 30 : 25;
-    if (accuracy !== null && accuracy > maxHorizAcc && this.points.length > 0) {
+    // Reject severely degraded horizontal fixes (> 25m) unless it's an explicit IMU zero-stop packet
+    if (!isStationary && accuracy !== null && accuracy > 25 && this.points.length > 0) {
       this.rejectedSpikes++;
       return null;
     }
@@ -201,9 +158,7 @@ export class SkiTelemetryEngine {
     }
 
     const { x, y } = projectToLocalXY(lat, lon, this.origin.lat, this.origin.lon);
-
-    // Barometer gives ~10cm smooth precision; GPS altitude needs stronger smoothing
-    const altNoiseR = hasBarometer || source === 'simulator' ? 0.08 : 0.95;
+    const altNoiseR = hasBarometer || source === 'simulator' ? 0.06 : 0.85;
     const filteredAlt = this.altKalman.update(altitude, altNoiseR);
 
     if (this.points.length === 0) {
@@ -221,6 +176,7 @@ export class SkiTelemetryEngine {
         speed2DKmh: 0,
         speed3DKmh: 0,
         speedKmh: 0,
+        confirmedSpeedKmh: 0,
         slopePct: 0,
         slopeDeg: 0,
         terrain: 'flat',
@@ -233,57 +189,88 @@ export class SkiTelemetryEngine {
 
     const prev = this.points[this.points.length - 1];
     const dt = (timestamp - prev.timestamp) / 1000;
-    if (dt <= 0.04) return null;
+    if (dt <= 0.02) return null;
+
+    // Fast path: explicit stationary zero from 20Hz IMU or zero Doppler
+    if (isStationary || (dopplerSpeedMs !== null && dopplerSpeedMs === 0)) {
+      this.fallbackSpeedKalman.reset(0);
+      this.currentSpeedKmh = 0;
+      this.currentSpeed2DKmh = 0;
+      this.currentSlopePct = 0;
+      this.currentSlopeDeg = 0;
+      this.currentTerrain = 'flat';
+      this.stationaryTimerSec += dt;
+      if (this.stationaryTimerSec >= this.profile.autoPauseDelaySec) {
+        this.isAutoPaused = true;
+      }
+      this.elapsedTimeSec = (timestamp - this.points[0].timestamp) / 1000;
+      prev.timestamp = timestamp;
+      prev.elapsedSec = this.elapsedTimeSec;
+      return {
+        ...prev,
+        speedKmh: 0,
+        speed2DKmh: 0,
+        speed3DKmh: 0,
+      };
+    }
 
     const dHoriz = haversineDistance(prev.lat, prev.lon, lat, lon);
     let dAlt = filteredAlt - prev.altitude;
 
-    // Guard against GPS vertical drift when standing still or poor vertical fix without barometer
     if (!hasBarometer && source !== 'simulator') {
       if (verticalAccuracy !== null && verticalAccuracy > 20) {
         dAlt = 0;
       } else {
-        // On any real skiable slope (< 52 deg), |dz| cannot physically exceed dHoriz * 1.28
-        const maxPhysicalDz = Math.max(0.25, dHoriz * 1.28);
+        const maxPhysicalDz = Math.max(0.2, dHoriz * 1.28);
         dAlt = Math.max(-maxPhysicalDz, Math.min(maxPhysicalDz, dAlt));
       }
     }
 
     const d3D = Math.sqrt(dHoriz * dHoriz + dAlt * dAlt);
 
-    // Blend Doppler speed (accurate on curves) with positional speed
-    let rawVHorizMs = dHoriz / dt;
-    if (dopplerSpeedMs !== null && Number.isFinite(dopplerSpeedMs) && dopplerSpeedMs >= 0) {
-      // If iOS reports degraded speedAccuracy (> 3.5 m/s), trust it less
-      const dopplerWeight =
-        speedAccuracyMs !== null && speedAccuracyMs > 3.5 ? 0.45 : 0.82;
-      rawVHorizMs = dopplerWeight * dopplerSpeedMs + (1 - dopplerWeight) * rawVHorizMs;
+    // INSTANT SPEED CALCULATION:
+    // When hardware Doppler speed is available (iPhone GPS / Simulator), use it 100% directly!
+    // Never mix dHoriz/dt into Doppler — dHoriz/dt lags behind and creates ~0.5 km/h stationary noise!
+    let hasDirectDoppler =
+      dopplerSpeedMs !== null && Number.isFinite(dopplerSpeedMs) && dopplerSpeedMs >= 0;
+
+    let rawVHorizMs;
+    if (hasDirectDoppler) {
+      rawVHorizMs = dopplerSpeedMs;
+    } else {
+      // Fallback only for desktop browsers without Doppler speed
+      const posSpeedMs = dHoriz / dt;
+      rawVHorizMs = this.fallbackSpeedKalman.update(posSpeedMs);
     }
 
-    const rawVVertMs = dAlt / dt;
+    // Strict Noise-Floor Zero Gate: eliminate any < 1.6 km/h GPS wander!
+    const minMovingMs = this.profile.minMovingKmh / 3.6; // ~0.44 m/s
+    if (
+      rawVHorizMs < minMovingMs ||
+      (speedAccuracyMs !== null && speedAccuracyMs > 0 && rawVHorizMs < 0.75 && rawVHorizMs < speedAccuracyMs * 0.85)
+    ) {
+      rawVHorizMs = 0;
+      dAlt = 0;
+      this.fallbackSpeedKalman.reset(0);
+    }
+
+    const rawVVertMs = rawVHorizMs > 0 ? dAlt / dt : 0;
     const rawV3DMs = Math.sqrt(rawVHorizMs * rawVHorizMs + rawVVertMs * rawVVertMs);
 
-    // Physical G-force spike rejection (prevents 190 km/h satellite jump under gondola towers)
-    const prevSpeedMs = prev.speedKmh / 3.6;
-    const accel = Math.abs(rawV3DMs - prevSpeedMs) / dt;
-    if (accel > this.options.maxGForce * 9.81 && rawV3DMs > 5.5) {
+    // Reject physically impossible satellite jumps (> 3.2G spike under lift towers)
+    const prevSpeedMs = this.currentSpeedKmh / 3.6;
+    const accel = Math.abs(rawV3DMs - prevSpeedMs) / Math.max(0.2, dt);
+    if (source !== 'simulator' && accel > this.options.maxGForce * 9.81 && rawV3DMs > 6.0) {
       this.rejectedSpikes++;
       return null;
     }
 
-    const chosenRawMs = this.options.use3DSpeed ? rawV3DMs : rawVHorizMs;
-    const filteredSpeedMs = Math.max(0, this.speedKalman.update(chosenRawMs));
-    let speedKmh = filteredSpeedMs * 3.6;
+    // Zero-lag instantaneous speed!
+    const chosenMs = this.options.use3DSpeed ? rawV3DMs : rawVHorizMs;
+    const speedKmh = chosenMs * 3.6 < this.profile.minMovingKmh ? 0 : chosenMs * 3.6;
+    const speed2DKmh = rawVHorizMs * 3.6 < this.profile.minMovingKmh ? 0 : rawVHorizMs * 3.6;
+    const speed3DKmh = rawV3DMs * 3.6 < this.profile.minMovingKmh ? 0 : rawV3DMs * 3.6;
 
-    // Dead-zone clamp when practically stationary so standing still reads clean 0.00 km/h
-    if (speedKmh < this.profile.minMovingKmh * 0.45 && rawVHorizMs < 0.25) {
-      speedKmh = 0;
-    }
-
-    const speed2DKmh = Math.max(0, rawVHorizMs * 3.6);
-    const speed3DKmh = Math.max(0, rawV3DMs * 3.6);
-
-    // Lift-queue Auto-Pause tracking
     const isMoving = speedKmh >= this.profile.minMovingKmh;
     if (!isMoving) {
       this.stationaryTimerSec += dt;
@@ -295,19 +282,14 @@ export class SkiTelemetryEngine {
       this.isAutoPaused = false;
     }
 
-    // Ignore stationary GPS coordinate wander so queue waiting doesn't add fake distance!
     const effectiveDist = isMoving ? (this.options.use3DSpeed ? d3D : dHoriz) : 0;
     this.totalDistanceM += effectiveDist;
     this.elapsedTimeSec = (timestamp - this.points[0].timestamp) / 1000;
 
     if (isMoving) {
       this.movingTimeSec += dt;
-    }
-
-    if (isMoving && dAlt < -0.02) {
-      this.totalVerticalDropM += Math.abs(dAlt);
-    } else if (isMoving && dAlt > 0.02) {
-      this.totalVerticalClimbM += dAlt;
+      if (dAlt < -0.02) this.totalVerticalDropM += Math.abs(dAlt);
+      else if (dAlt > 0.02) this.totalVerticalClimbM += dAlt;
     }
 
     const { slopePct, slopeDeg, terrain } = this._computeWindowSlope(
@@ -325,11 +307,14 @@ export class SkiTelemetryEngine {
       this.ascentDistanceM += effectiveDist;
     }
 
-    // Sustained Peak Validation ("Честный MAX"):
-    // Use median-like confirmation over 2 consecutive samples so a 1-tick glitch never corrupts MAX
-    this._recentConfirmedSpeeds.push(speedKmh);
-    if (this._recentConfirmedSpeeds.length > 3) {
-      this._recentConfirmedSpeeds.shift();
+    // Sustained Peak Validation ("Честный MAX")
+    if (isMoving) {
+      this._recentConfirmedSpeeds.push(speedKmh);
+      if (this._recentConfirmedSpeeds.length > 3) {
+        this._recentConfirmedSpeeds.shift();
+      }
+    } else {
+      this._recentConfirmedSpeeds = [];
     }
     const sortedRecent = [...this._recentConfirmedSpeeds].sort((a, b) => a - b);
     const confirmedSpeedKmh =
@@ -356,11 +341,9 @@ export class SkiTelemetryEngine {
       accuracy,
     };
 
-    // Only append point to spatial path if moving (or sparse anchor when stopped) to avoid map "spaghetti"
-    if (isMoving || this.points.length < 3 || timestamp - prev.timestamp >= 4000) {
+    if (isMoving || this.points.length < 2) {
       this.points.push(pt);
     } else {
-      // Update timestamp on last stationary anchor without adding jittery path segments
       prev.timestamp = timestamp;
       prev.elapsedSec = this.elapsedTimeSec;
     }
@@ -372,10 +355,8 @@ export class SkiTelemetryEngine {
     this.currentSlopeDeg = isMoving ? slopeDeg : 0;
     this.currentTerrain = isMoving ? terrain : 'flat';
 
-    // Don't let an uphill chairlift overwrite a skier's record once skiing, unless in walk/flat test
-    const allowForMax =
-      this.options.activityMode === 'walk' || terrain !== 'uphill' || this.maxSpeedKmh < 8;
-    if (allowForMax && confirmedSpeedKmh > this.maxSpeedKmh) {
+    const allowForMax = terrain !== 'uphill' || this.maxSpeedKmh < 8;
+    if (isMoving && allowForMax && confirmedSpeedKmh > this.maxSpeedKmh) {
       this.maxSpeedKmh = confirmedSpeedKmh;
       this.maxSpeedPointIndex = this.points.length - 1;
     }
@@ -466,7 +447,7 @@ export class SkiTelemetryEngine {
 
     const MIN_DROP_M = this.profile.minDropM;
     const CLIMB_END_M = this.profile.climbEndM;
-    const START_TRIGGER_M = Math.max(1.2, MIN_DROP_M * 0.4);
+    const START_TRIGGER_M = 6.0;
 
     const finalizeDescent = (sIdx, eIdx) => {
       const drop = smoothAlt[sIdx] - smoothAlt[eIdx];
@@ -552,7 +533,6 @@ export class SkiTelemetryEngine {
 
   getSnapshot() {
     return {
-      activityMode: this.options.activityMode,
       isAutoPaused: this.isAutoPaused,
       hasBarometer: this.hasBarometer,
       currentSpeedKmh: this.currentSpeedKmh,

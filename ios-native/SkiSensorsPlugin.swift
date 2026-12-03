@@ -15,13 +15,12 @@ public class SkiBridgeViewController: CAPBridgeViewController {
     }
 }
 
-/// Native iOS Hardware Plugin for SkiPulse (iPhone 14 Plus optimized):
-/// - Background GPS (`CLLocationManager`, `.fitness`, `kCLLocationAccuracyBestForNavigation`)
+/// Native iOS Hardware Plugin for SkiPulse (iPhone 14 Plus):
+/// - Instant Zero-Lag Carrier-Phase Doppler GPS (`CLLocationManager`, `kCLLocationAccuracyBestForNavigation`)
+/// - 20 Hz IMU Motion Detector (`CMMotionManager`) for instant 0.00 km/h Zero-Velocity snap (ZUPT)
 /// - Hardware Barometer (`CMAltimeter` ~0.1m relative elevation precision)
 /// - Background Audio Ducking + Offline Russian TTS (`AVSpeechSynthesizer`)
-/// - Synthesized Headphone Chime (`AVAudioPlayer` WAV PCM)
-/// - Hands-free Russian Wake Recognition (`SFSpeechRecognizer` + `AVAudioEngine` with 50s auto-rollover)
-/// - Taptic Engine Haptics & Optional Screen Wake Lock
+/// - Synthesized Headphone Chime & Hands-free Russian Wake Recognition (`SFSpeechRecognizer`)
 @objc(SkiSensorsPlugin)
 public class SkiSensorsPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelegate, AVSpeechSynthesizerDelegate {
     public let identifier = "SkiSensorsPlugin"
@@ -37,13 +36,21 @@ public class SkiSensorsPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDel
         CAPPluginMethod(name: "haptic", returnType: CAPPluginReturnPromise)
     ]
 
-    // Location & Barometer
+    // Location, Barometer & 20Hz IMU Motion
     private var locationManager: CLLocationManager?
     private let altimeter = CMAltimeter()
+    private let motionManager = CMMotionManager()
     private var isTracking = false
     private var hasBaroSample = false
     private var latestRelativeAltM: Double = 0.0
     private var baseGpsAltitude: Double?
+
+    // Instant stationary detector (20 Hz userAcceleration RMS)
+    private var accelWindow: [Double] = []
+    private var latestRmsAccelG: Double = 0.0
+    private var stillnessSince: TimeInterval?
+    private var lastLocation: CLLocation?
+    private var lastEmittedZero = true
 
     // Speech Synthesis & Chime
     private let synthesizer = AVSpeechSynthesizer()
@@ -62,7 +69,7 @@ public class SkiSensorsPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDel
         synthesizer.delegate = self
     }
 
-    // MARK: - Background GPS + Barometer Tracking
+    // MARK: - Instant GPS + 20Hz IMU + Barometer Tracking
 
     @objc func startTracking(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
@@ -71,7 +78,7 @@ public class SkiSensorsPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDel
                 mgr.delegate = self
                 mgr.desiredAccuracy = kCLLocationAccuracyBestForNavigation
                 mgr.distanceFilter = kCLDistanceFilterNone
-                mgr.activityType = .fitness // Never snaps skier to valley car roads!
+                mgr.activityType = .fitness
                 mgr.pausesLocationUpdatesAutomatically = false
 
                 if let bgModes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String],
@@ -88,14 +95,53 @@ public class SkiSensorsPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDel
             self.baseGpsAltitude = nil
             self.hasBaroSample = false
             self.latestRelativeAltM = 0.0
+            self.accelWindow.removeAll()
+            self.latestRmsAccelG = 0.0
+            self.stillnessSince = nil
+            self.lastLocation = nil
+            self.lastEmittedZero = true
 
-            // Start iPhone Hardware Barometer
+            // 1. Start iPhone Hardware Barometer
             if CMAltimeter.isRelativeAltitudeAvailable() {
                 self.altimeter.stopRelativeAltitudeUpdates()
                 self.altimeter.startRelativeAltitudeUpdates(to: .main) { [weak self] data, error in
                     guard let self = self, error == nil, let d = data else { return }
                     self.latestRelativeAltM = d.relativeAltitude.doubleValue
                     self.hasBaroSample = true
+                }
+            }
+
+            // 2. Start 20Hz IMU DeviceMotion for instant zero-velocity detection (ZUPT)
+            if self.motionManager.isDeviceMotionAvailable {
+                self.motionManager.stopDeviceMotionUpdates()
+                self.motionManager.deviceMotionUpdateInterval = 0.05 // 20 Hz (50ms)
+                self.motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+                    guard let self = self, self.isTracking, let m = motion else { return }
+                    let ua = m.userAcceleration
+                    let mag = sqrt(ua.x * ua.x + ua.y * ua.y + ua.z * ua.z)
+                    self.accelWindow.append(mag)
+                    if self.accelWindow.count > 10 {
+                        self.accelWindow.removeFirst()
+                    }
+                    let sumSq = self.accelWindow.reduce(0.0) { $0 + $1 * $1 }
+                    self.latestRmsAccelG = sqrt(sumSq / Double(max(1, self.accelWindow.count)))
+
+                    let now = Date().timeIntervalSince1970
+                    if self.latestRmsAccelG < 0.035 {
+                        if self.stillnessSince == nil {
+                            self.stillnessSince = now
+                        } else if let since = self.stillnessSince,
+                                  (now - since) >= 0.30,
+                                  !self.lastEmittedZero,
+                                  let loc = self.lastLocation,
+                                  loc.speed < 2.2 {
+                            // User came to a physical stop -> snap speed to 0.00 immediately (within 300ms)!
+                            self.lastEmittedZero = true
+                            self.emitLocationSample(loc, forceZeroSpeed: true)
+                        }
+                    } else {
+                        self.stillnessSince = nil
+                    }
                 }
             }
 
@@ -128,6 +174,9 @@ public class SkiSensorsPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDel
             if CMAltimeter.isRelativeAltitudeAvailable() {
                 self.altimeter.stopRelativeAltitudeUpdates()
             }
+            if self.motionManager.isDeviceMotionAvailable {
+                self.motionManager.stopDeviceMotionUpdates()
+            }
             call.resolve(["stopped": true])
         }
     }
@@ -150,42 +199,58 @@ public class SkiSensorsPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDel
 
         for loc in locations {
             if loc.horizontalAccuracy < 0 { continue }
-
-            // Anchor initial sea-level altitude once a decent GPS vertical fix arrives
-            if baseGpsAltitude == nil {
-                if loc.verticalAccuracy >= 0 && loc.verticalAccuracy < 35 {
-                    baseGpsAltitude = loc.altitude - latestRelativeAltM
-                }
-            }
-
-            let anchor = baseGpsAltitude ?? loc.altitude
-            let fusedAlt = hasBaroSample ? (anchor + latestRelativeAltM) : loc.altitude
-
-            var speedAcc: Double = -1
-            if #available(iOS 13.4, *) {
-                speedAcc = loc.speedAccuracy
-            }
-
-            var payload: [String: Any] = [
-                "lat": loc.coordinate.latitude,
-                "lon": loc.coordinate.longitude,
-                "altitude": fusedAlt,
-                "hasBarometer": hasBaroSample,
-                "baroRelativeAlt": latestRelativeAltM,
-                "accuracy": loc.horizontalAccuracy,
-                "verticalAccuracy": loc.verticalAccuracy,
-                "timestamp": loc.timestamp.timeIntervalSince1970 * 1000.0
-            ]
-
-            if loc.speed >= 0 {
-                payload["dopplerSpeedMs"] = loc.speed
-            }
-            if speedAcc >= 0 {
-                payload["speedAccuracyMs"] = speedAcc
-            }
-
-            notifyListeners("telemetrySample", data: payload)
+            // Ignore stale cached location fixes older than 3 seconds
+            if abs(loc.timestamp.timeIntervalSinceNow) > 3.0 { continue }
+            self.lastLocation = loc
+            emitLocationSample(loc, forceZeroSpeed: false)
         }
+    }
+
+    private func emitLocationSample(_ loc: CLLocation, forceZeroSpeed: Bool) {
+        if baseGpsAltitude == nil {
+            if loc.verticalAccuracy >= 0 && loc.verticalAccuracy < 35 {
+                baseGpsAltitude = loc.altitude - latestRelativeAltM
+            }
+        }
+
+        let anchor = baseGpsAltitude ?? loc.altitude
+        let fusedAlt = hasBaroSample ? (anchor + latestRelativeAltM) : loc.altitude
+
+        var speedAcc: Double = -1
+        if #available(iOS 13.4, *) {
+            speedAcc = loc.speedAccuracy
+        }
+
+        // Determine clean instantaneous speed in m/s:
+        // Clamp GPS Doppler noise floor (< 0.42 m/s = 1.5 km/h, or < 0.80 m/s when IMU shows stillness)
+        let rawDoppler = loc.speed >= 0 ? loc.speed : 0.0
+        let isStillByImu = motionManager.isDeviceMotionAvailable && latestRmsAccelG < 0.038
+        let isNoiseFloor = rawDoppler < 0.42 || (rawDoppler < 0.85 && isStillByImu) ||
+            (speedAcc > 0 && rawDoppler < 0.75 && rawDoppler < speedAcc * 0.85)
+
+        let cleanSpeedMs: Double = (forceZeroSpeed || isNoiseFloor) ? 0.0 : rawDoppler
+        self.lastEmittedZero = (cleanSpeedMs == 0.0)
+
+        var payload: [String: Any] = [
+            "lat": loc.coordinate.latitude,
+            "lon": loc.coordinate.longitude,
+            "altitude": fusedAlt,
+            "hasBarometer": hasBaroSample,
+            "baroRelativeAlt": latestRelativeAltM,
+            "dopplerSpeedMs": cleanSpeedMs,
+            "isStationary": cleanSpeedMs == 0.0,
+            "accuracy": loc.horizontalAccuracy,
+            "verticalAccuracy": loc.verticalAccuracy,
+            "timestamp": forceZeroSpeed
+                ? (Date().timeIntervalSince1970 * 1000.0)
+                : (loc.timestamp.timeIntervalSince1970 * 1000.0)
+        ]
+
+        if speedAcc >= 0 {
+            payload["speedAccuracyMs"] = speedAcc
+        }
+
+        notifyListeners("telemetrySample", data: payload)
     }
 
     // MARK: - Background Audio Ducking & Offline TTS
@@ -220,7 +285,6 @@ public class SkiSensorsPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDel
     }
 
     public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        // Restore user's background music volume right after speaking the speed!
         if !isVoiceListening {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
@@ -265,10 +329,10 @@ public class SkiSensorsPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDel
         let dataSize = Int32(numSamples * 2)
         let chunkSize = Int32(36) + dataSize
         var data = Data()
-        data.append(contentsOf: [0x52, 0x49, 0x46, 0x46]) // "RIFF"
+        data.append(contentsOf: [0x52, 0x49, 0x46, 0x46])
         withUnsafeBytes(of: chunkSize.littleEndian) { data.append(contentsOf: $0) }
-        data.append(contentsOf: [0x57, 0x41, 0x56, 0x45]) // "WAVE"
-        data.append(contentsOf: [0x66, 0x6D, 0x74, 0x20]) // "fmt "
+        data.append(contentsOf: [0x57, 0x41, 0x56, 0x45])
+        data.append(contentsOf: [0x66, 0x6D, 0x74, 0x20])
         let subchunk1Size: Int32 = 16
         let audioFormat: Int16 = 1
         let numChannels: Int16 = 1
@@ -282,7 +346,7 @@ public class SkiSensorsPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDel
         withUnsafeBytes(of: byteRate.littleEndian) { data.append(contentsOf: $0) }
         withUnsafeBytes(of: blockAlign.littleEndian) { data.append(contentsOf: $0) }
         withUnsafeBytes(of: bitsPerSample.littleEndian) { data.append(contentsOf: $0) }
-        data.append(contentsOf: [0x64, 0x61, 0x74, 0x61]) // "data"
+        data.append(contentsOf: [0x64, 0x61, 0x74, 0x61])
         withUnsafeBytes(of: dataSize.littleEndian) { data.append(contentsOf: $0) }
         pcm.withUnsafeBytes { rawBuf in data.append(contentsOf: rawBuf) }
         return data
@@ -357,7 +421,6 @@ public class SkiSensorsPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDel
                     ])
                 }
                 if error != nil && self.isVoiceListening {
-                    // Restart cycle smoothly if interrupted
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                         if self.isVoiceListening {
                             _ = self.beginRecognitionCycle()
@@ -366,7 +429,6 @@ public class SkiSensorsPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDel
                 }
             }
 
-            // Roll over cleanly every 50 seconds before iOS's 60s SFSpeechRecognizer cap
             self.rolloverTimer = Timer.scheduledTimer(withTimeInterval: 50.0, repeats: false) { [weak self] _ in
                 guard let self = self, self.isVoiceListening else { return }
                 _ = self.beginRecognitionCycle()

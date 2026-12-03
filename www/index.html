@@ -5,8 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="theme-color" content="#DCEFF9" />
+  <meta name="theme-color" content="#2E7CE6" />
   <title>SkiPulse — Спидометр и Трекер для Лыж</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -23,27 +25,98 @@
 
   <!-- Main App Shell -->
   <div id="appShell" class="app-shell">
-    <!-- Subtle Ice-Crust Texture & Gentle Snowfall Canvas (pointer-events: none) -->
-    <div class="ice-crust-layer" aria-hidden="true"></div>
+    <!-- Semi-Cartoon Alpine Landscape Background -->
+    <div class="alpine-bg-wrap" aria-hidden="true">
+      <svg class="alpine-scene-svg" viewBox="0 0 430 932" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="var(--scene-sky-top)" />
+            <stop offset="55%" stop-color="var(--scene-sky-mid)" />
+            <stop offset="100%" stop-color="var(--scene-sky-bot)" />
+          </linearGradient>
+          <linearGradient id="slopeGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="var(--scene-slope-top)" />
+            <stop offset="100%" stop-color="var(--scene-slope-bot)" />
+          </linearGradient>
+          <linearGradient id="cloudGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="var(--scene-cloud-top)" />
+            <stop offset="100%" stop-color="var(--scene-cloud-bot)" />
+          </linearGradient>
+        </defs>
+
+        <rect width="430" height="932" fill="url(#skyGrad)" />
+        <circle cx="348" cy="102" r="46" fill="var(--scene-sun)" opacity="0.65" />
+
+        <!-- Snow-Capped Mountains -->
+        <polygon points="-20,275 44,128 96,174 166,92 228,154 288,78 358,148 406,114 450,170 450,350 -20,350" fill="var(--scene-mtn-shadow)" />
+        <polygon points="44,128 96,174 72,222 16,188" fill="var(--scene-mtn-light)" />
+        <polygon points="166,92 228,154 194,220 140,166" fill="var(--scene-mtn-light)" />
+        <polygon points="288,78 358,148 316,222 266,152" fill="var(--scene-mtn-light)" />
+        <polygon points="406,114 450,170 420,224 388,156" fill="var(--scene-mtn-light)" />
+        <polygon points="-10,295 75,206 146,252 232,184 315,244 392,198 450,248 450,380 -10,380" fill="var(--scene-mtn-mid)" />
+        <polygon points="75,206 122,238 95,274 58,240" fill="var(--scene-mtn-light)" opacity="0.9" />
+        <polygon points="232,184 288,224 254,272 214,224" fill="var(--scene-mtn-light)" opacity="0.92" />
+
+        <!-- Valley Clouds -->
+        <g opacity="0.95">
+          <path d="M-30,305 Q12,262 66,288 Q118,248 178,282 Q238,242 298,280 Q358,246 414,280 Q446,270 460,302 L460,465 L-30,465 Z" fill="url(#cloudGrad)" stroke="var(--scene-mtn-light)" stroke-width="2" />
+          <path d="M-20,358 Q42,316 108,348 Q170,308 240,346 Q310,308 376,346 Q424,326 455,356 L455,515 L-20,515 Z" fill="var(--scene-cloud-top)" opacity="0.86" />
+          <path d="M8,332 Q46,306 86,330 M156,326 Q202,296 248,326 M298,328 Q344,300 390,328" fill="none" stroke="var(--scene-corduroy)" stroke-width="1.6" stroke-linecap="round" opacity="0.45" />
+        </g>
+
+        <!-- Ridge & Pine Trees -->
+        <path d="M-20,378 Q72,398 154,464 Q198,500 226,532 L-20,575 Z" fill="var(--scene-ridge)" />
+        <g fill="var(--scene-tree)">
+          <polygon points="20,358 4,408 36,408" />
+          <polygon points="20,340 8,382 32,382" />
+          <polygon points="54,378 39,426 69,426" />
+          <polygon points="54,360 42,398 66,398" />
+          <polygon points="90,402 76,446 104,446" />
+          <polygon points="126,428 114,468 138,468" />
+          <polygon points="244,492 235,524 253,524" opacity="0.88" />
+          <polygon points="270,506 262,536 278,536" opacity="0.88" />
+          <polygon points="296,520 288,548 304,548" opacity="0.88" />
+        </g>
+
+        <!-- Groomed Ski Trail -->
+        <path d="M-25,482 Q115,480 220,524 Q330,568 455,616 L455,950 L-25,950 Z" fill="url(#slopeGrad)" />
+        <path d="M130,496 Q258,544 208,642 Q154,748 322,940 L455,940 L455,616 Q324,566 130,496 Z" fill="var(--scene-slope-shade)" opacity="0.58" />
+        <g fill="none" stroke="var(--scene-corduroy)" stroke-width="2" opacity="0.76">
+          <path d="M90,496 Q205,558 145,668 Q85,782 195,940" />
+          <path d="M122,503 Q236,566 178,676 Q122,790 245,940" />
+          <path d="M154,511 Q268,574 212,684 Q160,798 295,940" />
+          <path d="M186,520 Q300,583 246,693 Q200,806 345,940" />
+          <path d="M218,530 Q332,592 282,702 Q242,814 395,940" />
+          <path d="M55,491 Q168,552 105,662 Q42,776 140,940" />
+          <path d="M20,488 Q130,548 65,658 Q2,772 85,940" />
+        </g>
+        <line x1="396" y1="566" x2="388" y2="622" stroke="#FF6B2C" stroke-width="3.2" stroke-linecap="round" opacity="0.88" />
+      </svg>
+    </div>
+
+    <!-- Gentle Snowfall Canvas -->
     <canvas id="snowCanvas" class="snow-canvas" aria-hidden="true"></canvas>
 
-    <!-- Top Header -->
-    <header class="app-header">
+    <!-- Top Header (automatically hidden when viewing Tab 4 "Профиль"!) -->
+    <header id="mainAppHeader" class="app-header">
       <div class="brand">
         <span class="brand-icon" aria-hidden="true">⛷</span>
         <div>
           <div class="brand-title">SkiPulse</div>
-          <div id="hdrDayChip" class="hdr-sub-alt">Трекер дня: выкл.</div>
+          <div class="hdr-sub-alt">3D-спидометр склона</div>
         </div>
       </div>
 
       <div class="header-actions">
-        <button id="btnThemeToggle" class="icon-pill-btn" type="button" title="Переключить тему (Ледяная / Закатная)">
-          <span id="themeIcon">🌅</span>
-        </button>
         <button id="btnMicToggle" class="mic-btn" type="button" title="Включить ожидание команды «Старт»">
           <span class="mic-dot"></span>
           <span id="micBtnLabel">Голос</span>
+        </button>
+
+        <button id="btnOpenProfile" class="profile-hdr-btn" type="button" title="Открыть профиль">
+          <span id="hdrProfileAvatar" class="profile-hdr-avatar"></span>
+          <span id="hdrProfileName" class="profile-hdr-name">@райдер</span>
+          <span id="hdrFriendBadge" class="notif-badge hidden">1</span>
         </button>
       </div>
     </header>
@@ -58,11 +131,16 @@
     <main class="app-main">
       <!-- ==================== TAB 1: SPEEDOMETER HUD ==================== -->
       <section id="tab-hud" class="tab-panel active">
-        <!-- Hero Speedometer Card -->
+        <div class="hud-quick-row">
+          <button id="btnQuickAddFriend" class="quick-friend-link" type="button">
+            👥 + Добавить друга
+          </button>
+        </div>
+
         <div id="heroCard" class="hero-card terrain-flat">
           <div class="hero-top-row">
             <span id="terrainPill" class="terrain-pill flat">→ Ровно · 0.0°</span>
-            <span id="recordingPill" class="rec-pill idle">Ожидание</span>
+            <span id="recordingPill" class="rec-pill idle">Готов к старту</span>
           </div>
 
           <div class="speed-display">
@@ -70,12 +148,9 @@
             <span class="speed-unit">км/ч</span>
           </div>
 
-          <!-- Run Time Banner: appears ONLY right after pressing "Старт", disappears when tracker stops! -->
           <div id="activeRunTimeBar" class="run-time-pill hidden">
             <span>⏱ Время заезда</span>
             <strong id="valRunTime">00:00</strong>
-            <span class="run-time-sep">·</span>
-            <span class="run-time-day">День <strong id="valDayTimeInline">00:00</strong></span>
           </div>
 
           <div id="voiceArmedHint" class="voice-armed-hint hidden">
@@ -83,7 +158,7 @@
           </div>
         </div>
 
-        <!-- Telemetry Cards (3-column clean grid: MAX, Avg, Distance) -->
+        <!-- 3-Column Metrics Grid -->
         <div class="metrics-grid-3">
           <div class="metric-card metric-max">
             <div class="metric-label">МАКС.</div>
@@ -110,13 +185,10 @@
           </div>
         </div>
 
-        <!-- Controls: Idle ("СТАРТ") vs Active ("Пауза" + Hold-to-Finish "Завершить заезд") -->
-        <div id="controlsIdle" class="controls-idle">
+        <!-- Controls -->
+        <div id="controlsIdle" class="controls-idle single">
           <button id="btnStart" class="btn-primary start" type="button">
             ▶ СТАРТ
-          </button>
-          <button id="btnReset" class="btn-ghost" type="button" title="Очистить график">
-            ↺
           </button>
         </div>
 
@@ -125,7 +197,6 @@
             ⏸ Пауза
           </button>
 
-          <!-- Hold-to-Finish Button with Animated SVG Perimeter Border -->
           <button id="btnHoldFinish" class="btn-hold-finish" type="button">
             <svg class="hold-svg" viewBox="0 0 220 56" preserveAspectRatio="none" aria-hidden="true">
               <rect class="hold-track" x="2" y="2" width="216" height="52" rx="14" ry="14" />
@@ -138,14 +209,11 @@
           </button>
         </div>
 
-        <!-- Clean Positive-Wave Elevation Profile Rectangle (NO meter axes, fits 1..10+ mountains!) -->
+        <!-- Rounded Positive-Wave Elevation Profile Card -->
         <div class="card-block elev-preview-card">
           <div class="card-header-row">
-            <div>
-              <span class="card-title">⛰ Волна спусков</span>
-              <span id="hudRunsBadge" class="elev-mini-meta">0 спусков</span>
-            </div>
-            <button id="btnOpenElevationTab" class="link-btn" type="button">Подробнее →</button>
+            <span class="card-title">⛰ Волна спусков</span>
+            <span id="hudRunsBadge" class="count-badge">0 спусков</span>
           </div>
           <div class="mini-canvas-wrap">
             <canvas id="hudElevationCanvas" class="mini-elev-canvas"></canvas>
@@ -170,54 +238,28 @@
         </div>
       </section>
 
-      <!-- ==================== TAB 2: ELEVATION PROFILE ==================== -->
-      <section id="tab-elevation" class="tab-panel">
-        <div class="section-head">
-          <div>
-            <h2 class="section-title">Волна спусков</h2>
-            <p class="section-sub">Все горы на одном экране и локальный MAX на каждом спуске</p>
-          </div>
-        </div>
-
-        <!-- Hover Inspector Bar (only speed & slope, no clutter) -->
-        <div id="elevInspector" class="inspector-bar">
-          <div class="insp-item"><span>Скорость</span><strong id="inspSpeed">—</strong></div>
-          <div class="insp-item"><span>Уклон</span><strong id="inspSlope">—</strong></div>
-          <div class="insp-item"><span>Дистанция</span><strong id="inspDist">—</strong></div>
-        </div>
-
-        <!-- Full Positive-Wave Elevation Canvas -->
-        <div class="canvas-card">
-          <canvas id="elevationCanvas" class="chart-canvas"></canvas>
-          <div class="legend-row">
-            <span class="legend-item"><i class="dot red"></i>Подъём</span>
-            <span class="legend-item"><i class="dot blue"></i>Спуск</span>
-            <span class="legend-item"><i class="dot gold"></i>MAX спуска</span>
-          </div>
-        </div>
-
-        <!-- List of Detected Descents -->
-        <div class="card-block">
-          <div class="card-header-row">
-            <span class="card-title">Критические точки по спускам</span>
-            <span id="descentsCountBadge" class="count-badge">0 спусков</span>
-          </div>
-          <div id="descentsList" class="descents-list">
-            <div class="empty-note">Нажмите «СТАРТ» или выберите «🏔 3 горы» / «🌊 10 гор», чтобы увидеть все спуски и их рекорды.</div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ==================== TAB 3: 2D FLAT TRACK MAP ==================== -->
+      <!-- ==================== TAB 2: GPS MAP, TRACK SCHEME & DISTANCE CALCULATOR ==================== -->
       <section id="tab-track" class="tab-panel">
-        <div class="section-head">
+        <div class="track-head-row">
           <div>
-            <h2 class="section-title">Плоская трасса</h2>
-            <p class="section-sub">Цвет линии показывает рельеф маршрута</p>
+            <h2 class="section-title">Карта и трасса</h2>
+            <p id="trackSourceSub" class="section-sub">Где вы находитесь по GPS и цветной маршрут</p>
           </div>
+          <button id="btnToggleMeasure" class="btn-measure-toggle" type="button">
+            📏 Посчитать расстояние
+          </button>
         </div>
 
-        <!-- Color Legend Bar -->
+        <div class="segmented" id="segTrackView">
+          <button class="seg-btn active" data-track-view="gpsmap" type="button">🗺 GPS-карта</button>
+          <button class="seg-btn" data-track-view="scheme" type="button">📐 Схема (оффлайн)</button>
+        </div>
+
+        <div id="measureHintBanner" class="measure-hint-banner hidden">
+          <span id="measureHintIcon" class="measure-step-dot">А</span>
+          <span id="measureHintText">Нажмите на линию трассы, чтобы поставить первую точку А</span>
+        </div>
+
         <div class="track-legend-card">
           <div class="track-legend-item">
             <span class="line-swatch white"></span>
@@ -242,8 +284,21 @@
           </div>
         </div>
 
-        <!-- 2D Track Map Canvas -->
-        <div class="canvas-card map-card">
+        <!-- VIEW A: Real-World Interactive GPS Map -->
+        <div id="gpsMapWrap" class="canvas-card map-card">
+          <div id="gpsMapContainer" class="gps-leaflet-box"></div>
+          <div class="gps-style-pills">
+            <button class="gps-pill active" data-map-style="street" type="button">Карта</button>
+            <button class="gps-pill" data-map-style="satellite" type="button">Спутник</button>
+          </div>
+          <div class="map-overlay-controls">
+            <button id="btnLocateMe" class="map-ctrl-btn" type="button" title="Где я сейчас">📍</button>
+            <button id="btnGpsFitTrack" class="map-ctrl-btn fit" type="button" title="Показать весь маршрут">⊡</button>
+          </div>
+        </div>
+
+        <!-- VIEW B: Pure Offline Flat Radar Scheme -->
+        <div id="schemeMapWrap" class="canvas-card map-card hidden">
           <canvas id="trackCanvas" class="map-canvas"></canvas>
           <div class="map-overlay-controls">
             <button id="btnZoomIn" class="map-ctrl-btn" type="button" title="Приблизить">+</button>
@@ -256,7 +311,23 @@
           </label>
         </div>
 
-        <!-- Terrain Distance Breakdown -->
+        <!-- Bottom Distance Result Card -->
+        <div id="measureResultSheet" class="measure-result-sheet hidden" role="status" aria-live="polite">
+          <div class="measure-result-top">
+            <div>
+              <span class="measure-result-lbl">РАССТОЯНИЕ ПО ТРАССЕ (А → Б)</span>
+              <div class="measure-result-val-row">
+                <strong id="measureDistMain" class="measure-dist-main">0 м</strong>
+                <span id="measureDistSub" class="measure-dist-sub"></span>
+              </div>
+            </div>
+            <div class="measure-result-btns">
+              <button id="btnMeasureReset" class="mini-action-btn" type="button">Заново</button>
+              <button id="btnMeasureClose" class="btn-measure-done" type="button">Закрыть</button>
+            </div>
+          </div>
+        </div>
+
         <div class="terrain-stats-grid">
           <div class="tstat-card">
             <span class="tstat-label"><i class="dot blue"></i>Спуски</span>
@@ -273,165 +344,457 @@
         </div>
       </section>
 
-      <!-- ==================== TAB 4: SETTINGS ==================== -->
-      <section id="tab-settings" class="tab-panel">
+      <!-- ==================== TAB 3: ALL RUNS & CUMULATIVE TOTALS ==================== -->
+      <section id="tab-runs" class="tab-panel">
         <div class="section-head">
           <div>
-            <h2 class="section-title">Настройки</h2>
-            <p class="section-sub">Тема, трекер дня, голос и датчики</p>
+            <h2 class="section-title">Мои заезды</h2>
+            <p class="section-sub">Нажмите на заезд, чтобы открыть его трассу и замерить участок</p>
           </div>
         </div>
 
-        <!-- Activity Sensitivity Profile (Ski/Snowboard vs Walking Test) -->
-        <div class="card-block settings-group">
-          <div class="settings-title">Чувствительность датчиков</div>
-          <div class="segmented" id="segActivity">
-            <button class="seg-btn active" data-activity="ski" type="button">⛷ Лыжи / Сноуборд</button>
-            <button class="seg-btn" data-activity="walk" type="button">🚶 Пеший тест</button>
+        <div class="totals-banner-card">
+          <div class="totals-banner-head">
+            <span class="totals-badge">ОБЩИЙ ИТОГ ЗА ВСЕ ПРОЕЗДЫ</span>
+            <span id="totalsRunsCount" class="totals-count">0 заездов</span>
           </div>
-          <p id="lblActivityDesc" class="settings-note">
-            Отсекает дрейф GPS в очередях на подъёмник, считает спуски от 15 м перепада высоты и защищает рекорд от радиопомех.
-          </p>
-        </div>
-
-        <!-- Theme Selector -->
-        <div class="card-block settings-group">
-          <div class="settings-title">Оформление</div>
-          <div class="segmented" id="segTheme">
-            <button class="seg-btn active" data-theme-choice="snow" type="button">🧊 Ледяная корка</button>
-            <button class="seg-btn" data-theme-choice="sunset" type="button">🌅 Закатная (тёмная)</button>
-          </div>
-        </div>
-
-        <!-- Day Tracker -->
-        <div class="card-block settings-group">
-          <div class="settings-title">Общее время за день</div>
-          <div class="day-tracker-row">
-            <div>
-              <strong id="settingsDayTime" class="day-big-time">00:00:00</strong>
-              <span id="settingsDayStatus" class="settings-note">Включится автоматически при нажатии «Старт»</span>
+          <div class="totals-grid-3">
+            <div class="totals-cell">
+              <span>ВРЕМЯ</span>
+              <strong id="totAllTime">00:00</strong>
             </div>
-            <button id="btnEndDayTracker" class="btn-danger-soft" type="button">Выключить трекер</button>
-          </div>
-          <button id="btnResetDayTime" class="btn-secondary full" type="button">Сбросить счётчик дня</button>
-        </div>
-
-        <!-- Voice Assistant -->
-        <div class="card-block settings-group">
-          <div class="settings-title">Голосовой помощник</div>
-          <p class="settings-note">
-            Выключен по умолчанию. Включите микрофон в шапке, скажите <strong>«Старт»</strong> → прозвучит сигнал → назовите число (например, <strong>«30»</strong>). До этого числа приложение молчит, а затем озвучивает скорость каждые <strong>+5 км/ч</strong> (30, 35, 40…).
-          </p>
-
-          <div class="setting-row">
-            <div>
-              <strong>Шаг озвучки после порога</strong>
-              <span>Интервал в км/ч</span>
+            <div class="totals-cell">
+              <span>РАССТОЯНИЕ</span>
+              <strong id="totAllDist">0.00 км</strong>
             </div>
-            <div class="mini-seg" id="segStep">
-              <button class="mini-seg-btn" data-step="1" type="button">1</button>
-              <button class="mini-seg-btn active" data-step="5" type="button">5</button>
-              <button class="mini-seg-btn" data-step="10" type="button">10</button>
-            </div>
-          </div>
-
-          <div class="setting-row">
-            <div>
-              <strong>Стиль озвучки</strong>
-              <span>Коротко («30», «35») или фразой</span>
-            </div>
-            <div class="mini-seg" id="segStyle">
-              <button class="mini-seg-btn active" data-style="short" type="button">Краткий</button>
-              <button class="mini-seg-btn" data-style="detailed" type="button">Полный</button>
-            </div>
-          </div>
-
-          <div class="voice-test-box">
-            <div class="voice-test-label">Проверить звук и порог без микрофона:</div>
-            <div class="voice-test-row">
-              <button id="btnSimWakeStart" class="btn-secondary" type="button">🔔 «Старт»</button>
-              <input id="inpSimThreshold" type="number" min="2" max="120" step="1" value="30" class="num-input" />
-              <button id="btnSimSayNumber" class="btn-secondary" type="button">Назвать</button>
+            <div class="totals-cell gold">
+              <span>МАКС. СКОРОСТЬ</span>
+              <strong id="totAllMax">0.00 км/ч</strong>
             </div>
           </div>
         </div>
 
-        <!-- Sensor Source -->
-        <div class="card-block settings-group">
-          <div class="settings-title">Источник данных</div>
-          <div class="segmented" id="segSource">
-            <button class="seg-btn active" data-source="simulator" type="button">💻 Тест на ПК</button>
-            <button class="seg-btn" data-source="gps" type="button">📡 Реальный GPS</button>
-          </div>
-
-          <label class="setting-row">
-            <div>
-              <strong>Учёт высоты (3D-скорость)</strong>
-              <span>Точный расчёт вдоль склона</span>
-            </div>
-            <input id="chk3DSpeed" type="checkbox" class="toggle-switch" checked />
-          </label>
-
-          <div class="setting-row">
-            <div>
-              <strong>Порог уклона для цветов трассы</strong>
-              <span id="lblSlopeThresh">±3.0% (ниже — белая линия)</span>
-            </div>
-            <input id="rngSlopeThresh" type="range" min="1" max="8" step="0.5" value="3" />
-          </div>
-
-          <label class="setting-row">
-            <div>
-              <strong>Не гасить экран во время заезда</strong>
-              <span>Выключите, если убираете iPhone в карман на морозе</span>
-            </div>
-            <input id="chkKeepAwake" type="checkbox" class="toggle-switch" />
-          </label>
-        </div>
-
-        <!-- Saved Trips -->
-        <div class="card-block settings-group">
+        <div class="card-block runs-list-card">
           <div class="card-header-row">
-            <span class="settings-title" style="margin: 0;">История заездов</span>
+            <span class="card-title">История заездов</span>
             <button id="btnClearTrips" class="mini-action-btn" type="button">Очистить</button>
           </div>
-          <div id="savedTripsList" class="saved-trips-list">
-            <div class="empty-note">Пока нет сохранённых заездов.</div>
+          <div id="savedTripsList" class="run-strips-list">
+            <div class="empty-note">Завершённые заезды будут появляться здесь тонкими полосками со временем, дистанцией и MAX скоростью.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 4 (RIGHTMOST): REDESIGNED PROFILE & SUB-PAGES ==================== -->
+      <section id="tab-profile" class="tab-panel">
+        <!-- 1. MAIN PROFILE HUB (Skill-style layout over Alpine Glass) -->
+        <div id="profileViewMain" class="prof-subview active">
+          <!-- Top Bar: Centered "Профиль" + Top-Right Light/Dark Toggle Switch -->
+          <div class="prof-topbar">
+            <div class="prof-topbar-side"></div>
+            <h2 class="prof-topbar-title">Профиль</h2>
+            <div class="prof-topbar-side right">
+              <button id="btnThemeSwitch" class="theme-switch-pill" type="button" aria-label="Переключить светлую или тёмную тему" title="Светлая / Тёмная тема">
+                <span class="ts-icon sun">☀️</span>
+                <span class="ts-icon moon">🌙</span>
+                <span class="ts-thumb"></span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Big Circular Avatar + Crossed-Skis Emblem + Counters Card -->
+          <div class="prof-hero-stack">
+            <div class="prof-avatar-floating">
+              <button id="accAvatarBig" class="prof-big-circle-ava" type="button" title="Изменить фото профиля"></button>
+              <!-- Crossed Skis Badge overlapping bottom of avatar (like reference screenshot) -->
+              <div class="prof-skis-emblem" aria-hidden="true">
+                <svg viewBox="0 0 36 36" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                  <!-- Crossed Skis -->
+                  <path d="M11 7 L25 29" />
+                  <path d="M25 7 L11 29" />
+                  <path d="M9.5 9.5 C9.5 6.8, 12.5 5.8, 13.5 8.2" />
+                  <path d="M26.5 9.5 C26.5 6.8, 23.5 5.8, 22.5 8.2" />
+                  <!-- Ski Poles on Left & Right -->
+                  <line x1="7" y1="8" x2="7" y2="29" stroke-width="1.6" />
+                  <line x1="5" y1="26" x2="9" y2="26" stroke-width="1.6" />
+                  <line x1="29" y1="8" x2="29" y2="29" stroke-width="1.6" />
+                  <line x1="27" y1="26" x2="31" y2="26" stroke-width="1.6" />
+                </svg>
+              </div>
+            </div>
+
+            <div class="prof-identity-card">
+              <div class="prof-card-corner-lvl">
+                <span id="accLevelBadge" class="account-level-pill amateur">Любитель</span>
+              </div>
+
+              <div id="accNameBig" class="prof-nick-title">@райдер</div>
+
+              <!-- 3 Counters under Avatar: Friends | Days Streak | Respect Rating -->
+              <div class="prof-counters-3">
+                <button id="btnCounterFriends" class="prof-counter-item clickable" type="button">
+                  <strong id="profStatFriends">0</strong>
+                  <span id="profStatFriendsLbl">друзей</span>
+                </button>
+
+                <div class="prof-counter-item">
+                  <strong id="profStatStreak">1</strong>
+                  <span id="profStatStreakLbl">день подряд</span>
+                </div>
+
+                <div class="prof-counter-item respect">
+                  <div class="respect-val-wrap">
+                    <strong id="profStatRespect">0</strong>
+                    <span class="respect-coin-badge" aria-hidden="true">★</span>
+                  </div>
+                  <span>рейтинг уважения</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Middle Card: Season Overall Statistics (replaces "Подписка PRO" on screenshot) -->
+          <div class="prof-season-card">
+            <div class="season-ribbon" aria-hidden="true">СЕЗОН</div>
+            <div class="season-card-head">
+              <h3 class="season-card-title">Статистика за сезон</h3>
+              <span id="seasonRunsSub" class="season-card-sub">Всего заездов: 0</span>
+            </div>
+
+            <div class="season-stats-3">
+              <div class="season-stat-box gold">
+                <span class="season-stat-lbl">МАКС. СКОРОСТЬ</span>
+                <strong id="accStatMax">0.00</strong>
+                <small>км/ч</small>
+              </div>
+
+              <div class="season-stat-box">
+                <span class="season-stat-lbl">ВРЕМЯ</span>
+                <strong id="accStatTime">00:00</strong>
+                <small>на склоне</small>
+              </div>
+
+              <div class="season-stat-box">
+                <span class="season-stat-lbl">РАССТОЯНИЕ</span>
+                <strong id="accStatDist">0.00</strong>
+                <small>км за сезон</small>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom Menu List Card (3 clean rows: Друзья, Редактирование профиля, Настройки) -->
+          <div class="prof-menu-card">
+            <button id="menuBtnFriends" class="prof-menu-row" type="button">
+              <span class="prof-menu-left">
+                <span class="prof-menu-ico">
+                  <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+                    <circle cx="9" cy="7" r="4"/>
+                    <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
+                    <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+                  </svg>
+                </span>
+                <span class="prof-menu-txt">Друзья</span>
+              </span>
+              <span class="prof-menu-right">
+                <span id="profMenuFriendBadge" class="menu-req-badge hidden">1</span>
+                <span class="prof-chevron">›</span>
+              </span>
+            </button>
+
+            <button id="menuBtnEditProfile" class="prof-menu-row" type="button">
+              <span class="prof-menu-left">
+                <span class="prof-menu-ico">
+                  <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+                  </svg>
+                </span>
+                <span class="prof-menu-txt">Редактирование профиля</span>
+              </span>
+              <span class="prof-menu-right">
+                <span class="prof-chevron">›</span>
+              </span>
+            </button>
+
+            <button id="menuBtnSettings" class="prof-menu-row" type="button">
+              <span class="prof-menu-left">
+                <span class="prof-menu-ico">
+                  <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="3"/>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                  </svg>
+                </span>
+                <span class="prof-menu-txt">Настройки</span>
+              </span>
+              <span class="prof-menu-right">
+                <span class="prof-chevron">›</span>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 2. SUB-SCREEN: ДРУЗЬЯ -->
+        <div id="profileViewFriends" class="prof-subview">
+          <div class="prof-subbar">
+            <button id="btnBackFromFriends" class="prof-back-btn" type="button">‹ Профиль</button>
+            <h2 class="prof-subbar-title">Друзья</h2>
+            <button id="btnRefreshFriends" class="link-btn" type="button">↻ Обновить</button>
+          </div>
+
+          <div id="incomingRequestsBox" class="incoming-box hidden">
+            <div class="incoming-title">🔔 Входящие заявки в друзья (<span id="incomingCountNum">0</span>)</div>
+            <div id="incomingList" class="incoming-list"></div>
+          </div>
+
+          <div class="card-block settings-group">
+            <span class="settings-title">Добавить друга по нику</span>
+            <div class="friend-add-row">
+              <input id="inpFriendNick" type="text" class="friend-input" placeholder="Введите @ник друга…" maxlength="24" />
+              <button id="btnSendFriendReq" class="btn-add-friend" type="button">Добавить</button>
+            </div>
+            <div id="friendStatusMsg" class="friend-status-msg hidden"></div>
+          </div>
+
+          <div class="card-block settings-group">
+            <div class="card-header-row" style="margin-bottom: 2px;">
+              <span class="settings-title">Список друзей</span>
+              <span id="friendsSubCountBadge" class="count-badge">0 друзей</span>
+            </div>
+            <div id="friendsList" class="friends-list">
+              <div class="empty-note">Пока нет друзей. Добавьте друга по нику выше, чтобы сравнивать рекорды и рейтинг уважения!</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. SUB-SCREEN: РЕДАКТИРОВАНИЕ ПРОФИЛЯ -->
+        <div id="profileViewEdit" class="prof-subview">
+          <div class="prof-subbar">
+            <button id="btnBackFromEdit" class="prof-back-btn" type="button">‹ Профиль</button>
+            <h2 class="prof-subbar-title">Редактирование профиля</h2>
+            <span style="width:64px;"></span>
+          </div>
+
+          <div class="card-block settings-group">
+            <div class="edit-live-preview-wrap">
+              <div id="editLiveAvatarPreview" class="edit-live-ava"></div>
+              <span class="edit-live-hint">Выберите шлем или загрузите своё фото</span>
+            </div>
+
+            <div class="avatar-picker-3">
+              <button type="button" id="editPickMale" class="avatar-card-opt active" data-avatar="helmet_male">
+                <span id="editPrevMaleSvg" class="avatar-card-thumb"></span>
+                <span class="avatar-card-lbl">Лыжник</span>
+              </button>
+
+              <button type="button" id="editPickFemale" class="avatar-card-opt" data-avatar="helmet_female">
+                <span id="editPrevFemaleSvg" class="avatar-card-thumb"></span>
+                <span class="avatar-card-lbl">Лыжница</span>
+              </button>
+
+              <button type="button" id="editPickCustomPhoto" class="avatar-card-opt upload-opt">
+                <span id="editPrevCustomThumb" class="avatar-card-thumb upload-placeholder">📷</span>
+                <span id="editLblCustomPhoto" class="avatar-card-lbl">Своё фото</span>
+              </button>
+            </div>
+            <input id="inpEditAvatarFile" type="file" accept="image/*" class="hidden-file-input" />
+
+            <label class="onboard-field" style="margin-top: 4px;">
+              <span class="onboard-label">Ваш уникальный ник</span>
+              <div class="nick-input-wrap">
+                <span class="nick-at">@</span>
+                <input id="inpEditNick" class="onboard-input with-at" type="text" maxlength="20" placeholder="ski_master" autocomplete="username" />
+              </div>
+              <span id="editNickError" class="nick-error hidden">Этот ник уже занят!</span>
+            </label>
+
+            <div class="onboard-field">
+              <span class="onboard-label">Уровень катания</span>
+              <div id="editLevelPicker" class="level-picker">
+                <button type="button" class="level-opt" data-edit-level="beginner">
+                  <span class="lvl-dot green"></span>
+                  <div>
+                    <strong>Начинающий</strong>
+                    <small>Осваиваю склоны и технику</small>
+                  </div>
+                </button>
+                <button type="button" class="level-opt active" data-edit-level="amateur">
+                  <span class="lvl-dot blue"></span>
+                  <div>
+                    <strong>Любитель</strong>
+                    <small>Уверенно катаюсь по трассам</small>
+                  </div>
+                </button>
+                <button type="button" class="level-opt" data-edit-level="pro">
+                  <span class="lvl-dot gold"></span>
+                  <div>
+                    <strong>Профессионал</strong>
+                    <small>Высокая скорость и сложные склоны</small>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <button id="btnSaveEditSubpage" class="btn-primary start full" type="button">Сохранить изменения</button>
+            <div id="editSavedToast" class="friend-status-msg hidden">Профиль успешно обновлён!</div>
+          </div>
+
+          <!-- Helpful Multiplier Reference inside Edit Profile -->
+          <div class="card-block settings-group">
+            <span class="settings-title">★ Множители рейтинга уважения (за 1 км)</span>
+            <div class="mult-chips-grid">
+              <div class="mult-chip"><span>&lt;10 км/ч</span><strong>×1</strong></div>
+              <div class="mult-chip"><span>10–20 км/ч</span><strong>×2</strong></div>
+              <div class="mult-chip"><span>20–30 км/ч</span><strong>×3</strong></div>
+              <div class="mult-chip"><span>30–40 км/ч</span><strong>×4</strong></div>
+              <div class="mult-chip"><span>40–55 км/ч</span><strong>×6</strong></div>
+              <div class="mult-chip"><span>55–70 км/ч</span><strong>×8</strong></div>
+              <div class="mult-chip gold"><span>70–85 км/ч</span><strong>×12</strong></div>
+              <div class="mult-chip gold"><span>85+ км/ч</span><strong>×15</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. SUB-SCREEN: НАСТРОЙКИ -->
+        <div id="profileViewSettings" class="prof-subview">
+          <div class="prof-subbar">
+            <button id="btnBackFromSettings" class="prof-back-btn" type="button">‹ Профиль</button>
+            <h2 class="prof-subbar-title">Настройки</h2>
+            <span style="width:64px;"></span>
+          </div>
+
+          <!-- Theme Selector -->
+          <div class="card-block settings-group">
+            <div class="settings-title">Тема оформления</div>
+            <div class="segmented" id="segTheme">
+              <button class="seg-btn active" data-theme-choice="snow" type="button">☀️ Светлая (День)</button>
+              <button class="seg-btn" data-theme-choice="sunset" type="button">🌙 Тёмная (Закат)</button>
+            </div>
+          </div>
+
+          <!-- Voice Assistant -->
+          <div class="card-block settings-group">
+            <div class="settings-title">Голосовой помощник</div>
+            <div class="setting-row">
+              <div>
+                <strong>Шаг озвучки</strong>
+                <span>Интервал в км/ч после порога</span>
+              </div>
+              <div class="mini-seg" id="segStep">
+                <button class="mini-seg-btn active" data-step="5" type="button">5</button>
+                <button class="mini-seg-btn" data-step="10" type="button">10</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <strong>Стиль озвучки</strong>
+                <span>Коротко («30», «35») или фразой</span>
+              </div>
+              <div class="mini-seg" id="segStyle">
+                <button class="mini-seg-btn active" data-style="short" type="button">Краткий</button>
+                <button class="mini-seg-btn" data-style="detailed" type="button">Полный</button>
+              </div>
+            </div>
+
+            <div class="voice-test-box">
+              <div class="voice-test-label">Проверка звука и порога без микрофона:</div>
+              <div class="voice-test-row">
+                <button id="btnSimWakeStart" class="btn-secondary" type="button">🔔 «Старт»</button>
+                <input id="inpSimThreshold" type="number" min="5" max="120" step="5" value="30" class="num-input" />
+                <button id="btnSimSayNumber" class="btn-secondary" type="button">Назвать</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sensor Source & Slope -->
+          <div class="card-block settings-group">
+            <div class="settings-title">Датчики и трасса</div>
+            <div class="segmented" id="segSource">
+              <button class="seg-btn active" data-source="simulator" type="button">💻 Проверка на ПК</button>
+              <button class="seg-btn" data-source="gps" type="button">📡 Реальный GPS</button>
+            </div>
+
+            <label class="setting-row">
+              <div>
+                <strong>Учёт высоты (3D-скорость)</strong>
+                <span>Расчёт скорости вдоль склона</span>
+              </div>
+              <input id="chk3DSpeed" type="checkbox" class="toggle-switch" checked />
+            </label>
+
+            <div class="setting-row">
+              <div>
+                <strong>Порог уклона для цветов трассы</strong>
+                <span id="lblSlopeThresh">±3.0% (ниже — белая линия)</span>
+              </div>
+              <input id="rngSlopeThresh" type="range" min="1" max="8" step="0.5" value="3" />
+            </div>
+
+            <label class="setting-row">
+              <div>
+                <strong>Не гасить экран во время заезда</strong>
+                <span>Выключите, если убираете iPhone в карман</span>
+              </div>
+              <input id="chkKeepAwake" type="checkbox" class="toggle-switch" />
+            </label>
+          </div>
+
+          <!-- Cloud Supabase Config -->
+          <div class="card-block settings-group">
+            <div id="cloudSetupSummary" class="settings-title">☁️ Онлайн-база друзей Supabase</div>
+            <p class="settings-note">
+              Вставьте URL и Anon Key бесплатного проекта Supabase, чтобы разные iPhone видели друг друга через интернет.
+            </p>
+            <input id="inpSbUrl" type="url" class="friend-input" placeholder="https://xxxx.supabase.co" />
+            <input id="inpSbKey" type="text" class="friend-input" placeholder="Supabase anon public key" />
+            <button id="btnSaveSbConfig" class="btn-secondary full" type="button">Подключить облако</button>
+            <div id="sbStatusMsg" class="friend-status-msg hidden"></div>
           </div>
         </div>
       </section>
     </main>
 
-    <!-- Bottom Navigation Bar -->
+    <!-- Bottom Navigation Bar: Спидометр -> Трасса -> Заезды -> Профиль -->
     <nav class="bottom-nav" aria-label="Навигация">
       <button class="nav-btn active" data-tab="hud" type="button">
         <span class="nav-icon">⚡</span>
         <span class="nav-label">Спидометр</span>
       </button>
-      <button class="nav-btn" data-tab="elevation" type="button">
-        <span class="nav-icon">⛰</span>
-        <span class="nav-label">Высота</span>
-      </button>
       <button class="nav-btn" data-tab="track" type="button">
         <span class="nav-icon">🗺</span>
         <span class="nav-label">Трасса</span>
       </button>
-      <button class="nav-btn" data-tab="settings" type="button">
-        <span class="nav-icon">⚙</span>
-        <span class="nav-label">Настройки</span>
+      <button class="nav-btn" data-tab="runs" type="button">
+        <span class="nav-icon">🏁</span>
+        <span class="nav-label">Заезды</span>
+      </button>
+      <button class="nav-btn nav-profile-btn" data-tab="profile" type="button">
+        <span class="nav-icon nav-ava-wrap">
+          <span id="navProfileAvatar" class="nav-avatar-mini"></span>
+          <span id="navFriendBadge" class="nav-notif-badge hidden">1</span>
+        </span>
+        <span class="nav-label">Профиль</span>
       </button>
     </nav>
 
-    <!-- ==================== RUN SUMMARY POPUP MODAL ==================== -->
-    <div id="summaryModal" class="summary-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="summaryTitle">
+    <!-- ==================== REDESIGNED RUN SUMMARY OVERLAY ==================== -->
+    <div id="summaryModal" class="summary-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="summaryTopTitle">
+      <div class="summary-top-zone">
+        <div id="summaryTopTitle" class="summary-top-badge">Заезд завершён</div>
+        <p id="summaryRoastText" class="summary-roast-quote">
+          Красиво прошёл! Канты работают, снег летит как надо.
+        </p>
+      </div>
+
       <div class="summary-sheet">
         <div class="summary-handle"></div>
-        <div class="summary-header">
-          <span class="summary-trophy">🏁</span>
-          <div>
-            <h3 id="summaryTitle" class="summary-title">Заезд завершён!</h3>
-            <p id="summarySub" class="summary-sub">Отличный спуск — вот твои показатели</p>
-          </div>
+
+        <!-- Earned Respect Points Banner on Run Finish! -->
+        <div id="sumRespectBanner" class="sum-respect-banner">
+          <span class="respect-coin-badge">★</span>
+          <span>+<strong id="sumRespectPts">0</strong> к рейтингу уважения</span>
+          <span id="sumRespectMult" class="sum-respect-mult">×1</span>
         </div>
 
         <div class="summary-grid">
@@ -454,15 +817,119 @@
         </div>
 
         <div class="summary-footer-meta">
-          <span>Спусков: <strong id="sumRuns">0</strong></span>
-          <span>Общее время за день: <strong id="sumDayTime">00:00</strong></span>
+          <span>Спусков за проезд: <strong id="sumRuns">0</strong></span>
         </div>
 
-        <div class="summary-actions-3">
-          <button id="btnSummarySave" class="btn-primary start" type="button">Сохранить</button>
-          <button id="btnSummaryGpx" class="btn-secondary" type="button" title="Экспортировать GPX-трек">⬇ GPX</button>
-          <button id="btnSummaryClose" class="btn-secondary" type="button">Закрыть</button>
+        <div class="summary-actions">
+          <button id="btnSummaryClose" class="btn-primary start" type="button">Готово</button>
+          <button id="btnSummaryGpx" class="btn-secondary" type="button" title="Скачать GPX-трек">⬇ GPX</button>
         </div>
+      </div>
+    </div>
+
+    <!-- ==================== FRIEND STATS MODAL ==================== -->
+    <div id="friendStatsModal" class="summary-overlay hidden" role="dialog" aria-modal="true">
+      <div class="summary-sheet friend-sheet">
+        <div class="summary-handle"></div>
+        <div class="account-top" style="margin-bottom: 12px;">
+          <div id="frModalAvatar" class="account-avatar-big"></div>
+          <div class="account-info">
+            <div id="frModalNick" class="account-name-big">@друг</div>
+            <span id="frModalLevel" class="account-level-pill amateur">Любитель</span>
+          </div>
+          <button id="btnCloseFriendModal" class="mini-action-btn" type="button">✕</button>
+        </div>
+
+        <div class="friend-stats-grid-4" style="margin-bottom: 12px;">
+          <div class="totals-cell">
+            <span>ВРЕМЯ</span>
+            <strong id="frModalTime">00:00</strong>
+          </div>
+          <div class="totals-cell">
+            <span>РАССТОЯНИЕ</span>
+            <strong id="frModalDist">0.00 км</strong>
+          </div>
+          <div class="totals-cell gold">
+            <span>МАКС. СКОРОСТЬ</span>
+            <strong id="frModalMax">0.00 км/ч</strong>
+          </div>
+          <div class="totals-cell respect">
+            <span>УВАЖЕНИЕ</span>
+            <strong id="frModalRespect">★ 0</strong>
+          </div>
+        </div>
+
+        <div class="friends-sub-hdr">Последние заезды (<span id="frModalRunsCount">0</span>)</div>
+        <div id="frModalRunsList" class="run-strips-list" style="max-height: 190px; overflow-y: auto; margin-bottom: 12px;"></div>
+
+        <button id="btnFriendModalDone" class="btn-primary start full" type="button">Закрыть</button>
+      </div>
+    </div>
+
+    <!-- ==================== FIRST-LAUNCH REGISTRATION OVERLAY ==================== -->
+    <div id="onboardingOverlay" class="onboarding-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="onboardTitle">
+      <div class="onboarding-card">
+        <h2 id="onboardTitle" class="onboard-title">Добро пожаловать в SkiPulse</h2>
+        <p class="onboard-sub">Выберите аватарку, уникальный ник и уровень</p>
+
+        <div class="onboard-field">
+          <span class="onboard-label">Аватарка профиля</span>
+          <div id="avatarPicker" class="avatar-picker-3">
+            <button type="button" id="btnPickMale" class="avatar-card-opt active" data-avatar="helmet_male">
+              <span id="prevMaleSvg" class="avatar-card-thumb"></span>
+              <span class="avatar-card-lbl">Лыжник</span>
+            </button>
+
+            <button type="button" id="btnPickFemale" class="avatar-card-opt" data-avatar="helmet_female">
+              <span id="prevFemaleSvg" class="avatar-card-thumb"></span>
+              <span class="avatar-card-lbl">Лыжница</span>
+            </button>
+
+            <button type="button" id="btnPickCustomPhoto" class="avatar-card-opt upload-opt">
+              <span id="prevCustomThumb" class="avatar-card-thumb upload-placeholder">📷</span>
+              <span id="lblCustomPhoto" class="avatar-card-lbl">Своё фото</span>
+            </button>
+          </div>
+          <input id="inpAvatarFile" type="file" accept="image/*" class="hidden-file-input" />
+        </div>
+
+        <label class="onboard-field">
+          <span class="onboard-label">Ваш уникальный ник</span>
+          <div class="nick-input-wrap">
+            <span class="nick-at">@</span>
+            <input id="inpProfileName" class="onboard-input with-at" type="text" maxlength="20" placeholder="ski_master" autocomplete="username" />
+          </div>
+          <span id="nickErrorMsg" class="nick-error hidden">Этот ник уже занят!</span>
+        </label>
+
+        <div class="onboard-field">
+          <span class="onboard-label">Ваш уровень катания</span>
+          <div id="levelPicker" class="level-picker">
+            <button type="button" class="level-opt" data-level="beginner">
+              <span class="lvl-dot green"></span>
+              <div>
+                <strong>Начинающий</strong>
+                <small>Осваиваю склоны и технику</small>
+              </div>
+            </button>
+            <button type="button" class="level-opt active" data-level="amateur">
+              <span class="lvl-dot blue"></span>
+              <div>
+                <strong>Любитель</strong>
+                <small>Уверенно катаюсь по трассам</small>
+              </div>
+            </button>
+            <button type="button" class="level-opt" data-level="pro">
+              <span class="lvl-dot gold"></span>
+              <div>
+                <strong>Профессионал</strong>
+                <small>Высокая скорость и сложные склоны</small>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <button id="btnSaveProfile" class="btn-primary start full" type="button">Создать аккаунт</button>
       </div>
     </div>
   </div>

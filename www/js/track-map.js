@@ -1,36 +1,36 @@
 /**
  * Interactive 2D Flat Track Map (Canvas, HiDPI)
  *
- * Draws the flat top-down trajectory live as the skier moves:
- *   - WHITE line  (#FFFFFF) = flat terrain (ровный участок)
- *   - RED line    (#FF453A) = uphill / climb (подъём)
- *   - BLUE line   (#2997FF) = downhill / descent (спуск)
- *
- * Uses a high-contrast alpine radar surface in both Snow & Sunset themes
- * so the WHITE flat line, RED climb line, and BLUE descent line remain 100% vivid.
+ * - Draws the flat top-down trajectory:
+ *     WHITE (#FFFFFF) = flat terrain
+ *     RED   (#FF453A) = uphill / climb
+ *     BLUE  (#2997FF) = downhill / descent
+ * - Supports 2-point along-track Distance Measurement ("Посчитать расстояние"):
+ *     Tapping the canvas snaps Point А and Point Б to the nearest points on the drawn route
+ *     and highlights the exact curved stretch between them!
  */
 
 const MAP_THEMES = {
   snow: {
-    bg: '#162032',          // crisp dark slate-blue alpine radar so white/red/blue pop cleanly
+    bg: '#162032',
     grid: 'rgba(226, 232, 240, 0.08)',
-    emptyText: 'rgba(226, 232, 240, 0.6)',
+    emptyText: 'rgba(226, 232, 240, 0.65)',
     compassBg: 'rgba(15, 23, 42, 0.82)',
     scaleColor: 'rgba(241, 245, 249, 0.85)',
   },
   sunset: {
-    bg: '#1A1024',          // warm alpine twilight dusk plate
+    bg: '#1A1024',
     grid: 'rgba(255, 200, 170, 0.08)',
-    emptyText: 'rgba(248, 210, 190, 0.6)',
+    emptyText: 'rgba(248, 210, 190, 0.65)',
     compassBg: 'rgba(32, 18, 44, 0.88)',
     scaleColor: 'rgba(255, 235, 220, 0.85)',
   },
 };
 
 const TRACK_COLORS = {
-  flat: '#FFFFFF',     // Белая — ровно
-  uphill: '#FF453A',   // Красная — подъём
-  downhill: '#2997FF', // Синяя — спуск
+  flat: '#FFFFFF',
+  uphill: '#FF453A',
+  downhill: '#2997FF',
 };
 
 const TRACK_GLOW = {
@@ -44,10 +44,12 @@ export class FlatTrackMap {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.themeName = options.theme || 'snow';
+    this.onPickPoint = options.onPickPoint || null;
 
     this.points = [];
     this.descents = [];
     this.showPeakBadges = true;
+    this.measure = { active: false, idxA: null, idxB: null };
 
     this.autoFit = true;
     this.zoom = 1;
@@ -55,7 +57,9 @@ export class FlatTrackMap {
     this.panY = 0;
 
     this._dragging = false;
+    this._movedPx = 0;
     this._lastDrag = { x: 0, y: 0 };
+    this._lastTransform = null;
 
     this._bindInteractions();
   }
@@ -65,11 +69,26 @@ export class FlatTrackMap {
     this.render();
   }
 
+  setMeasureState(state) {
+    this.measure = {
+      active: Boolean(state?.active),
+      idxA: Number.isInteger(state?.idxA) ? state.idxA : null,
+      idxB: Number.isInteger(state?.idxB) ? state.idxB : null,
+    };
+    if (this.canvas) {
+      this.canvas.style.cursor = this.measure.active ? 'crosshair' : 'grab';
+    }
+    this.render();
+  }
+
   _bindInteractions() {
     this.canvas.addEventListener('pointerdown', (e) => {
       this._dragging = true;
+      this._movedPx = 0;
       this._lastDrag = { x: e.clientX, y: e.clientY };
-      this.canvas.setPointerCapture(e.pointerId);
+      try {
+        this.canvas.setPointerCapture(e.pointerId);
+      } catch { /* ignore */ }
     });
 
     this.canvas.addEventListener('pointermove', (e) => {
@@ -77,17 +96,29 @@ export class FlatTrackMap {
       const dx = e.clientX - this._lastDrag.x;
       const dy = e.clientY - this._lastDrag.y;
       this._lastDrag = { x: e.clientX, y: e.clientY };
-      this.autoFit = false;
-      this.panX += dx;
-      this.panY += dy;
-      this.render();
+      this._movedPx += Math.hypot(dx, dy);
+
+      if (this._movedPx > 5) {
+        this.autoFit = false;
+        this.panX += dx;
+        this.panY += dy;
+        this.render();
+      }
     });
 
-    const endDrag = () => {
+    const endPointer = (e, isTapCandidate) => {
+      if (!this._dragging) return;
       this._dragging = false;
+      if (isTapCandidate && this.measure.active && this._movedPx <= 7 && this.points.length >= 2) {
+        const picked = this._findNearestPointIndex(e.clientX, e.clientY);
+        if (picked !== null && this.onPickPoint) {
+          this.onPickPoint(picked);
+        }
+      }
     };
-    this.canvas.addEventListener('pointerup', endDrag);
-    this.canvas.addEventListener('pointercancel', endDrag);
+
+    this.canvas.addEventListener('pointerup', (e) => endPointer(e, true));
+    this.canvas.addEventListener('pointercancel', (e) => endPointer(e, false));
 
     this.canvas.addEventListener(
       'wheel',
@@ -98,6 +129,27 @@ export class FlatTrackMap {
       },
       { passive: false }
     );
+  }
+
+  _findNearestPointIndex(clientX, clientY) {
+    if (!this._lastTransform || this.points.length < 2) return null;
+    const rect = this.canvas.getBoundingClientRect();
+    const tx = clientX - rect.left;
+    const ty = clientY - rect.top;
+    const { toScreenX, toScreenY } = this._lastTransform;
+
+    let bestIdx = 0;
+    let bestD2 = Infinity;
+    for (let i = 0; i < this.points.length; i++) {
+      const px = toScreenX(this.points[i].x);
+      const py = toScreenY(this.points[i].y);
+      const d2 = (px - tx) * (px - tx) + (py - ty) * (py - ty);
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
   }
 
   zoomBy(factor) {
@@ -127,6 +179,7 @@ export class FlatTrackMap {
 
   render() {
     const canvas = this.canvas;
+    if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
 
@@ -151,6 +204,7 @@ export class FlatTrackMap {
     this._drawBackgroundGrid(ctx, W, H, th.grid);
 
     if (this.points.length < 2) {
+      this._lastTransform = null;
       this._drawEmpty(ctx, W, H, th.emptyText);
       this._drawCompass(ctx, W - 26, 26, th.compassBg);
       ctx.restore();
@@ -182,9 +236,13 @@ export class FlatTrackMap {
 
     const toScreenX = (mx) => offsetX + (mx - centerWorldX) * scale;
     const toScreenY = (my) => offsetY - (my - centerWorldY) * scale;
+    this._lastTransform = { toScreenX, toScreenY };
 
     this._drawColorTrack(ctx, toScreenX, toScreenY, true);
     this._drawColorTrack(ctx, toScreenX, toScreenY, false);
+
+    // Highlight measured segment along the track if A & B are selected!
+    this._drawMeasureOverlay(ctx, toScreenX, toScreenY);
 
     // Start marker ("S")
     const p0 = this.points[0];
@@ -204,7 +262,7 @@ export class FlatTrackMap {
     ctx.fillText('S', sx, sy + 0.5);
 
     // Critical local max speed markers
-    if (this.showPeakBadges && this.descents.length > 0) {
+    if (this.showPeakBadges && !this.measure.active && this.descents.length > 0) {
       for (const d of this.descents) {
         const pt = d.maxPoint;
         if (!pt) continue;
@@ -245,15 +303,15 @@ export class FlatTrackMap {
       }
     }
 
-    // Current live position arrow
+    // Current / Finish arrow
     const last = this.points[this.points.length - 1];
     const prev = this.points[Math.max(0, this.points.length - 3)];
     const lx = toScreenX(last.x);
     const ly = toScreenY(last.y);
 
     ctx.beginPath();
-    ctx.arc(lx, ly, 12, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.arc(lx, ly, 11, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
     ctx.fill();
 
     const angle = Math.atan2(-(last.y - prev.y), last.x - prev.x);
@@ -273,10 +331,81 @@ export class FlatTrackMap {
     ctx.stroke();
     ctx.restore();
 
+    // Draw Measure Pins A & B on top of everything so they are unmistakable!
+    this._drawMeasurePins(ctx, toScreenX, toScreenY);
+
     this._drawCompass(ctx, W - 26, 26, th.compassBg);
     this._drawScaleBar(ctx, 14, H - 16, scale, th.scaleColor);
 
     ctx.restore();
+  }
+
+  _drawMeasureOverlay(ctx, toX, toY) {
+    const { idxA, idxB } = this.measure;
+    if (idxA === null || idxB === null) return;
+    if (idxA < 0 || idxB < 0 || idxA >= this.points.length || idxB >= this.points.length) return;
+
+    const lo = Math.min(idxA, idxB);
+    const hi = Math.max(idxA, idxB);
+    if (lo === hi) return;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Outer glow
+    ctx.beginPath();
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.42)';
+    ctx.lineWidth = 12;
+    ctx.moveTo(toX(this.points[lo].x), toY(this.points[lo].y));
+    for (let k = lo + 1; k <= hi; k++) {
+      ctx.lineTo(toX(this.points[k].x), toY(this.points[k].y));
+    }
+    ctx.stroke();
+
+    // Crisp gold highlight line
+    ctx.beginPath();
+    ctx.strokeStyle = '#FACC15';
+    ctx.lineWidth = 4.6;
+    ctx.moveTo(toX(this.points[lo].x), toY(this.points[lo].y));
+    for (let k = lo + 1; k <= hi; k++) {
+      ctx.lineTo(toX(this.points[k].x), toY(this.points[k].y));
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  _drawMeasurePins(ctx, toX, toY) {
+    const drawPin = (idx, letter, bg, fg) => {
+      if (idx === null || idx < 0 || idx >= this.points.length) return;
+      const pt = this.points[idx];
+      const px = toX(pt.x);
+      const py = toY(pt.y);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(px, py, 15, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.25)';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(px, py, 10.5, 0, Math.PI * 2);
+      ctx.fillStyle = bg;
+      ctx.fill();
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.stroke();
+
+      ctx.fillStyle = fg;
+      ctx.font = '900 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(letter, px, py + 0.5);
+      ctx.restore();
+    };
+
+    drawPin(this.measure.idxA, 'А', '#10B981', '#FFFFFF');
+    drawPin(this.measure.idxB, 'Б', '#F59E0B', '#0F172A');
   }
 
   _drawColorTrack(ctx, toX, toY, isGlow) {
@@ -384,10 +513,10 @@ export class FlatTrackMap {
 
   _drawEmpty(ctx, W, H, color) {
     ctx.fillStyle = color;
-    ctx.font = '500 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.font = '500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('Плоская трасса (белый / красный / синий) рисуется в движении', W / 2, H / 2);
+    ctx.fillText('Проедьте заезд или выберите прошлый во вкладке «Заезды»', W / 2, H / 2);
   }
 
   _roundRect(ctx, x, y, w, h, r) {
